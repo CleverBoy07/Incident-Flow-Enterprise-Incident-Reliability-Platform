@@ -1,0 +1,35 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum FileStatus {
+  INITIATED
+  UPLOADED
+  DELETED
+}
+
+model FileObject {
+  id              String     @id @default(cuid())
+  organizationId  String
+  incidentId      String?
+  uploadedByUserId String
+  fileName        String
+  objectKey       String     @unique
+  bucket          String
+  contentType     String
+  sizeBytes       Int?
+  etag            String?
+  status          FileStatus @default(INITIATED)
+  metadata        Json?
+  createdAt       DateTime   @default(now())
+  uploadedAt      DateTime?
+  deletedAt       DateTime?
+
+  @@index([organizationId, incidentId, createdAt])
+  @@index([organizationId, status, createdAt])
+}

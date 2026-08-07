@@ -1,0 +1,43 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum NotificationChannel {
+  EMAIL
+  WEBHOOK
+  IN_APP
+  SMS
+  SLACK
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+model Notification {
+  id               String              @id @default(cuid())
+  organizationId   String
+  recipientUserId  String
+  channel          NotificationChannel
+  subject          String
+  message          String
+  metadata         Json?
+  status           NotificationStatus  @default(QUEUED)
+  providerMessageId String?
+  errorReason      String?
+  retryCount       Int                 @default(0)
+  sentAt           DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  deletedAt        DateTime?
+
+  @@index([organizationId, status, createdAt])
+  @@index([recipientUserId, createdAt])
+}

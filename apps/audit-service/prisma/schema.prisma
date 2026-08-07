@@ -1,0 +1,37 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  eventId        String   @unique
+  organizationId String
+  actorUserId    String?
+  action         String
+  entityType     String
+  entityId       String
+  metadata       Json?
+  sourceEvent    String
+  occurredAt     DateTime
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, occurredAt])
+  @@index([organizationId, action, occurredAt])
+  @@index([organizationId, entityType, entityId])
+  @@index([organizationId, actorUserId, occurredAt])
+}
+
+model EventCheckpoint {
+  id           String   @id @default(cuid())
+  consumerName String
+  eventId      String   @unique
+  eventType    String
+  processedAt  DateTime @default(now())
+
+  @@index([consumerName, processedAt])
+}

@@ -1,0 +1,87 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum IncidentSeverity {
+  SEV1
+  SEV2
+  SEV3
+  SEV4
+}
+
+enum IncidentStatus {
+  OPEN
+  ACKNOWLEDGED
+  INVESTIGATING
+  MITIGATED
+  RESOLVED
+  CLOSED
+}
+
+model IncidentProjection {
+  id               String           @id
+  organizationId   String
+  title            String
+  severity         IncidentSeverity
+  status           IncidentStatus
+  createdByUserId  String
+  createdAtEvent   DateTime
+  acknowledgedAt   DateTime?
+  mitigatedAt      DateTime?
+  resolvedAt       DateTime?
+  closedAt         DateTime?
+  updatedAt        DateTime         @updatedAt
+
+  metrics          IncidentMetric?
+
+  @@index([organizationId, status, severity])
+  @@index([organizationId, createdAtEvent])
+}
+
+model IncidentMetric {
+  incidentId      String   @id
+  organizationId  String
+  mttaMinutes     Int?
+  mttrMinutes     Int?
+  timeToMitigate  Int?
+  breachedSla     Boolean  @default(false)
+  slaTargetMin    Int?
+  updatedAt       DateTime @updatedAt
+
+  incident        IncidentProjection @relation(fields: [incidentId], references: [id])
+
+  @@index([organizationId, breachedSla])
+}
+
+model DailyAggregate {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  date               DateTime
+  incidentsCreated   Int      @default(0)
+  incidentsResolved  Int      @default(0)
+  sev1Count          Int      @default(0)
+  sev2Count          Int      @default(0)
+  sev3Count          Int      @default(0)
+  sev4Count          Int      @default(0)
+  avgMttaMinutes     Float?
+  avgMttrMinutes     Float?
+  updatedAt          DateTime @updatedAt
+
+  @@unique([organizationId, date])
+  @@index([organizationId, date])
+}
+
+model EventCheckpoint {
+  id             String   @id @default(cuid())
+  consumerName   String
+  eventId        String   @unique
+  eventType      String
+  processedAt    DateTime @default(now())
+
+  @@index([consumerName, processedAt])
+}

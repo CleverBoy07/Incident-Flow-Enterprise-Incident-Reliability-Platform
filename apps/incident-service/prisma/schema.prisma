@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum IncidentSeverity {
+  SEV1
+  SEV2
+  SEV3
+  SEV4
+}
+
+enum IncidentStatus {
+  OPEN
+  ACKNOWLEDGED
+  INVESTIGATING
+  MITIGATED
+  RESOLVED
+  CLOSED
+}
+
+model Service {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  slug           String
+  description    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  deletedAt      DateTime?
+
+  incidents      Incident[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, deletedAt])
+}
+
+model Incident {
+  id               String           @id @default(cuid())
+  organizationId   String
+  serviceId        String
+  title            String
+  description      String
+  severity         IncidentSeverity
+  status           IncidentStatus   @default(OPEN)
+  createdByUserId  String
+  acknowledgedById String?
+  resolvedById     String?
+  startedAt        DateTime         @default(now())
+  acknowledgedAt   DateTime?
+  mitigatedAt      DateTime?
+  resolvedAt       DateTime?
+  closedAt         DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  deletedAt        DateTime?
+
+  service          Service          @relation(fields: [serviceId], references: [id])
+  responders       IncidentResponder[]
+  comments         IncidentComment[]
+  activityLogs     IncidentActivity[]
+  attachments      IncidentAttachment[]
+
+  @@index([organizationId, status, severity, createdAt])
+  @@index([serviceId, createdAt])
+  @@index([deletedAt])
+}
+
+model IncidentResponder {
+  id          String   @id @default(cuid())
+  incidentId  String
+  userId      String
+  assignedAt  DateTime @default(now())
+
+  incident    Incident @relation(fields: [incidentId], references: [id])
+
+  @@unique([incidentId, userId])
+  @@index([userId])
+}
+
+model IncidentComment {
+  id          String   @id @default(cuid())
+  incidentId  String
+  authorUserId String
+  message     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  incident    Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId, createdAt])
+  @@index([deletedAt])
+}
+
+model IncidentAttachment {
+  id           String   @id @default(cuid())
+  incidentId   String
+  uploadedById String
+  fileName     String
+  fileUrl      String
+  contentType  String
+  sizeBytes    Int
+  createdAt    DateTime @default(now())
+  deletedAt    DateTime?
+
+  incident     Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId, createdAt])
+  @@index([deletedAt])
+}
+
+model IncidentActivity {
+  id           String   @id @default(cuid())
+  incidentId   String
+  actorUserId  String?
+  action       String
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  incident     Incident @relation(fields: [incidentId], references: [id])
+
+  @@index([incidentId, createdAt])
+}
