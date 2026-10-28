@@ -21,6 +21,7 @@ import { UpdateUserRoleDto } from './dto/update-user-role.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 import { AuthTokens, AuthUser, JwtPayload, RefreshPayload } from './auth.types';
 import { CreateUserDto } from './dto/create-user.dto';
+import { isPlatformAdmin } from './tokens';
 import { createLogger } from '@incident/shared';
 
 @Injectable()
@@ -71,7 +72,10 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<{ user: AuthUser; tokens: AuthTokens }> {
-    const user = await this.prisma.user.findUnique({ where: { email: this.normalizeEmail(dto.email) } });
+    const user = await this.prisma.user.findUnique({
+      where: { email: this.normalizeEmail(dto.email) },
+      include: { organization: { select: { suspendedAt: true } } },
+    });
     if (!user || user.deletedAt || !user.isActive) {
       // Burn comparable time so response latency does not reveal unknown emails.
       await argon2.verify(await dummyHash(), dto.password).catch(() => false);
@@ -83,6 +87,8 @@ export class AuthService {
       this.logger.warn({ userId: user.id, event: 'login_failed' }, 'Login failed');
       throw new UnauthorizedException('invalid credentials');
     }
+    // Checked only after the password so suspension status is not an oracle.
+    if (user.organization.suspendedAt) throw new ForbiddenException('this organization is suspended; contact support');
 
     const authUser = this.toAuthUser(user);
     return { user: authUser, tokens: await this.generateTokens(authUser, user.tokenVersion) };
@@ -103,11 +109,21 @@ export class AuthService {
     }
     if (payload.typ !== 'refresh') throw new UnauthorizedException('invalid refresh token');
 
-    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
-    if (!user || user.deletedAt || !user.isActive || user.tokenVersion !== payload.ver) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      include: { organization: { select: { suspendedAt: true } } },
+    });
+    if (!user || user.deletedAt || !user.isActive || user.tokenVersion !== payload.ver || user.organization.suspendedAt) {
       throw new UnauthorizedException('session has been revoked');
     }
 
+    const authUser = this.toAuthUser(user);
+    return { user: authUser, tokens: await this.generateTokens(authUser, user.tokenVersion) };
+  }
+
+  /** Issues a session for a freshly created user (invitation acceptance). */
+  async issueSession(userId: string): Promise<{ user: AuthUser; tokens: AuthTokens }> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     const authUser = this.toAuthUser(user);
     return { user: authUser, tokens: await this.generateTokens(authUser, user.tokenVersion) };
   }
@@ -160,6 +176,7 @@ export class AuthService {
       email: user.email,
       fullName: user.fullName,
       role: user.role,
+      platform: isPlatformAdmin(user.email),
       organization: {
         id: user.organization.id,
         name: user.organization.name,
@@ -293,6 +310,7 @@ export class AuthService {
       fullName: user.fullName,
       role: user.role as Role,
       organizationId: user.organizationId,
+      ...(isPlatformAdmin(user.email) ? { platform: true } : {}),
     };
   }
 
@@ -306,8 +324,12 @@ export class AuthService {
       email: user.email,
       orgId: user.organizationId,
       role: user.role,
+      // Recomputed from configuration on every issue/refresh, so removing an
+      // email from PLATFORM_ADMIN_EMAILS revokes the claim within one TTL.
+      ...(isPlatformAdmin(user.email) ? { platform: true } : {}),
     };
-    const refreshPayload: RefreshPayload = { ...payload, typ: 'refresh', ver: tokenVersion };
+    const { platform: _platform, ...refreshBase } = payload;
+    const refreshPayload: RefreshPayload = { ...refreshBase, typ: 'refresh', ver: tokenVersion };
 
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, {

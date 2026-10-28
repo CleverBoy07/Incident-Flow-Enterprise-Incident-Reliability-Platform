@@ -25,7 +25,11 @@ function fakePrisma(initialUsers = []) {
       upsert: async () => { throw new Error('register must never upsert an existing organization'); },
     },
     user: {
-      findUnique: async ({ where }) => [...users.values()].find((u) => (where.id ? u.id === where.id : u.email === where.email)) ?? null,
+      findUnique: async ({ where }) => {
+        const user = [...users.values()].find((u) => (where.id ? u.id === where.id : u.email === where.email));
+        return user ? { ...user, organization: { suspendedAt: prisma.suspended?.has(user.organizationId) ? new Date() : null } } : null;
+      },
+      findUniqueOrThrow: async ({ where }) => users.get(where.id),
       create: async ({ data }) => {
         const user = { id: `user_${users.size + 1}`, isActive: true, deletedAt: null, tokenVersion: 0, ...data };
         users.set(user.id, user);
@@ -110,4 +114,30 @@ test('JWT strategy rejects refresh tokens and identical access/refresh secrets',
   assert.throws(() => strategy.validate({ sub: 'u', typ: 'refresh' }), /invalid token type/);
   assert.deepEqual(strategy.validate({ sub: 'u' }), { sub: 'u' });
   assert.throws(() => new JwtStrategy(config({ JWT_ACCESS_SECRET: 'same', JWT_REFRESH_SECRET: 'same' })), /must differ/);
+});
+
+
+test('members of a suspended organization cannot sign in or refresh', async () => {
+  const prisma = fakePrisma();
+  const service = new AuthService(prisma, new JwtService({}), quietEmail);
+  const { user, tokens } = await service.register({ ...register, organizationSlug: 'suspended-org' });
+  prisma.suspended = new Set([user.organizationId]);
+  await assert.rejects(service.login({ email: register.email, password: register.password }), (e) => e.status === 403 && /suspended/.test(e.message));
+  await assert.rejects(service.refresh(tokens.refreshToken), /revoked/);
+});
+
+test('the platform claim is granted only to configured operator emails, and never in refresh tokens', async () => {
+  process.env.PLATFORM_ADMIN_EMAILS = 'founder@example.com';
+  try {
+    const service = new AuthService(fakePrisma(), new JwtService({}), quietEmail);
+    const op = await service.register({ ...register, email: 'Founder@Example.com', organizationSlug: 'op-org' });
+    const decode = (t) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString());
+    assert.equal(op.user.platform, true);
+    assert.equal(decode(op.tokens.accessToken).platform, true);
+    assert.equal(decode(op.tokens.refreshToken).platform, undefined);
+    const customer = await service.register({ ...register, email: 'customer@example.com', organizationSlug: 'cust-org' });
+    assert.equal(decode(customer.tokens.accessToken).platform, undefined);
+  } finally {
+    delete process.env.PLATFORM_ADMIN_EMAILS;
+  }
 });

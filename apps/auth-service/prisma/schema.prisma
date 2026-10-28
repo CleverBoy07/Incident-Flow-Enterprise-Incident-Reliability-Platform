@@ -19,6 +19,9 @@ model Organization {
   id          String   @id @default(cuid())
   name        String
   slug        String   @unique
+  /// Set by a platform operator; blocks sign-in for every member.
+  suspendedAt     DateTime?
+  suspendedReason String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   deletedAt   DateTime?
@@ -89,5 +92,34 @@ model TeamMember {
   user      User @relation(fields: [userId], references: [id])
 
   @@unique([teamId, userId])
+  @@index([userId])
+}
+
+/// Invitation to join an organization. Only the SHA-256 of the token is stored.
+model Invitation {
+  id              String    @id @default(cuid())
+  organizationId  String
+  email           String
+  role            UserRole
+  tokenHash       String    @unique
+  invitedByUserId String
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([email])
+}
+
+/// Single-use password reset token (hash only), valid for one hour.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
   @@index([userId])
 }

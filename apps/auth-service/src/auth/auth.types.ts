@@ -5,6 +5,8 @@ export type JwtPayload = {
   email: string;
   orgId: string;
   role: Role;
+  /** Platform operator (the company running IncidentFlow); never set by tenants. */
+  platform?: boolean;
 };
 
 export type RefreshPayload = JwtPayload & {
@@ -23,4 +25,5 @@ export type AuthUser = {
   fullName: string;
   role: Role;
   organizationId: string;
+  platform?: boolean;
 };
