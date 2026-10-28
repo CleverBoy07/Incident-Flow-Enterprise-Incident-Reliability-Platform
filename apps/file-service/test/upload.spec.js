@@ -69,3 +69,12 @@ test('presigned completion trusts the object store size, not the client', async 
   service.client = { statObject: async () => { throw new Error('NotFound'); } };
   await assert.rejects(service.completeUpload({ fileId: 'f' }, 'org-a'), /not found in storage/);
 });
+
+test('uploads require an active subscription (402), checked before storage is touched', async () => {
+  let writes = 0;
+  const service = new FilesService({ fileObject: { create: async () => { writes++; } } });
+  service.client = { putObject: async () => { writes++; } };
+  service.entitlements = { check: async () => ({ active: false, checked: true, reason: 'payment_failed' }) };
+  await assert.rejects(service.upload({ originalname: 'n.md', mimetype: 'text/markdown', buffer: Buffer.from('x') }, 'org-a', 'u'), (e) => e.getStatus() === 402 && /payment failed/.test(e.message));
+  assert.equal(writes, 0);
+});

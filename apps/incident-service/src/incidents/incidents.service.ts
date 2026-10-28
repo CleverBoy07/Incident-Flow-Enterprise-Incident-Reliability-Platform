@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
   OnModuleDestroy,
@@ -12,6 +14,7 @@ import {
   Prisma,
 } from '../../generated/prisma';
 import {
+  EntitlementClient,
   EventBus,
   IdempotencyStore,
   OutboxRelay,
@@ -19,6 +22,7 @@ import {
   RabbitMqClient,
   createLogger,
   outboxRecord,
+  paymentRequiredMessage,
 } from '@incident/shared';
 import { IncidentEvents } from '@incident/contracts';
 import { PrismaService } from '../prisma/prisma.service';
@@ -54,6 +58,7 @@ export class IncidentsService implements OnModuleInit, OnModuleDestroy {
   private readonly rabbit = new RabbitMqClient();
   private readonly eventBus = new EventBus(this.rabbit);
   private relay: Pick<OutboxRelay, 'start' | 'stop' | 'kick'>;
+  private entitlements: Pick<EntitlementClient, 'check'> = new EntitlementClient();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -94,6 +99,12 @@ export class IncidentsService implements OnModuleInit, OnModuleDestroy {
 
     const cached = await this.idempotency.getResult<unknown>(scopedKey);
     if (cached) return cached;
+
+    // Declaring incidents is a paid action; reads stay available regardless.
+    const entitlement = await this.entitlements.check(user.orgId);
+    if (!entitlement.active) {
+      throw new HttpException(paymentRequiredMessage(entitlement.reason), HttpStatus.PAYMENT_REQUIRED);
+    }
 
     const lock = await this.idempotency.acquireKey(scopedKey, 120);
     if (!lock) {

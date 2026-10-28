@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { EntitlementClient, paymentRequiredMessage } from '@incident/shared';
 import { InvestigationStatus, Prisma } from '../../generated/prisma';
 import { InvestigationInput } from '../llm/llm-provider';
 import { PrismaService } from '../prisma/prisma.service';
@@ -27,6 +28,8 @@ export type IncidentStatusChangedPayload = {
 
 @Injectable()
 export class InvestigationService {
+  private entitlements: Pick<EntitlementClient, 'check'> = new EntitlementClient();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly agent: InvestigationAgentService,
@@ -108,6 +111,8 @@ export class InvestigationService {
   }
 
   async startForUser(user: AiAuthUser, incidentId: string) {
+    const entitlement = await this.entitlements.check(user.orgId);
+    if (!entitlement.active) throw new HttpException(paymentRequiredMessage(entitlement.reason), HttpStatus.PAYMENT_REQUIRED);
     const response = await this.incidents.get(`incidents/${encodeURIComponent(incidentId)}`, user.orgId);
     if (response.status !== 200 || !response.body || typeof response.body !== 'object') return null;
     const incident = response.body as { title: string; severity: string; status: string; createdAt?: string };

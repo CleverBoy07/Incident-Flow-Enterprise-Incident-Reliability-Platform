@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { EntitlementClient, paymentRequiredMessage } from '@incident/shared';
 import { FileStatus } from '../../generated/prisma';
 import { Client as MinioClient } from 'minio';
 import { randomUUID } from 'crypto';
@@ -13,6 +14,12 @@ export class FilesService implements OnModuleInit {
   private readonly bucket = process.env.MINIO_BUCKET ?? 'incident-files';
   private readonly signedExpiry = Number(process.env.SIGNED_URL_EXPIRY_SECONDS ?? 900);
   private client!: MinioClient;
+  private entitlements: Pick<EntitlementClient, 'check'> = new EntitlementClient();
+
+  private async requireEntitlement(organizationId: string) {
+    const entitlement = await this.entitlements.check(organizationId);
+    if (!entitlement.active) throw new HttpException(paymentRequiredMessage(entitlement.reason), HttpStatus.PAYMENT_REQUIRED);
+  }
 
   async onModuleInit() {
     this.client = new MinioClient({
@@ -43,6 +50,7 @@ export class FilesService implements OnModuleInit {
     incidentId?: string,
   ) {
     if (!file) throw new BadRequestException('multipart field "file" is required');
+    await this.requireEntitlement(organizationId);
     const fileName = sanitizeFileName(file.originalname);
     const declared = normalizeContentType(file.mimetype, fileName);
     const check = checkUpload(file.buffer, declared);
@@ -86,6 +94,7 @@ export class FilesService implements OnModuleInit {
   }
 
   async initiateUpload(dto: InitiateUploadDto, organizationId: string, userId: string) {
+    await this.requireEntitlement(organizationId);
     const sanitizedFileName = dto.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const objectKey = `${organizationId}/${dto.incidentId ?? 'unlinked'}/${randomUUID()}-${sanitizedFileName}`;
 

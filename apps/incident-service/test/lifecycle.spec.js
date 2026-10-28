@@ -218,3 +218,21 @@ test('comments write activity and an outbox event atomically', async () => {
   assert.equal(outbox.at(-1).type, 'incident.comment_added');
   assert.equal(outbox.at(-1).payload.commentId, 'comment-1');
 });
+
+test('an organization whose trial ended cannot declare incidents (402) but nothing is written', async () => {
+  const { service, outbox, creates } = serviceFixture();
+  service.entitlements = { check: async () => ({ active: false, checked: true, reason: 'trial_ended' }) };
+  await assert.rejects(
+    () => service.createIncident(user, { serviceId: 'service-1', title: 'Database latency', description: 'Latency is above the alert threshold.', severity: 'SEV2' }, 'idem-billing-1'),
+    (error) => error.getStatus() === 402 && /free trial has ended/.test(error.message),
+  );
+  assert.equal(creates.length, 0);
+  assert.equal(outbox.length, 0);
+});
+
+test('reads remain available to an organization without an active subscription', async () => {
+  const { service } = serviceFixture();
+  service.entitlements = { check: async () => ({ active: false, checked: true, reason: 'trial_ended' }) };
+  const incident = await service.getIncidentById(user, 'incident-1').catch((e) => e);
+  assert.ok(!(incident instanceof Error) || incident.getStatus?.() !== 402);
+});

@@ -160,3 +160,19 @@ test.describe('outbox + RabbitMQ (real infrastructure)', { skip }, () => {
     }, 20_000);
   });
 });
+
+test.describe('outbox clock skew (real PostgreSQL)', { skip: !process.env.INTEGRATION_INCIDENT_DATABASE_URL && 'set INTEGRATION_INCIDENT_DATABASE_URL' }, () => {
+  test('a new row stamped by an app clock that runs ahead of the database is still published immediately', async () => {
+    const prisma = new PrismaClient({ datasources: { db: { url: process.env.INTEGRATION_INCIDENT_DATABASE_URL } } });
+    try {
+      await prisma.$executeRawUnsafe('TRUNCATE "OutboxEvent"');
+      const row = outboxRecord({ type: 'incident.created', aggregateType: 'incident', aggregateId: 'skew', organizationId: 'org-a', payload: {} });
+      await prisma.outboxEvent.create({ data: { ...row, availableAt: new Date(Date.now() + 10 * 60_000), createdAt: new Date(Date.now() + 10 * 60_000) } });
+      const published = [];
+      assert.equal(await new OutboxRelay(prisma, { publishEvent: async (e) => published.push(e.eventId) }, { service: 'itest' }).runOnce(), 1);
+      assert.deepEqual(published, [row.id]);
+    } finally {
+      await prisma.$disconnect();
+    }
+  });
+});

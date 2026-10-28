@@ -105,3 +105,11 @@ test('a stale RUNNING investigation (crashed worker) can be restarted; a fresh o
   assert.equal((await make(new Date()).begin(input)).shouldRun, false);
   assert.equal((await make(new Date(Date.now() - 60 * 60_000)).begin(input)).shouldRun, true);
 });
+
+test('manual investigations require an active subscription (402)', async () => {
+  let fetched = false;
+  const service = new InvestigationService({}, {}, { get: async () => { fetched = true; } });
+  service.entitlements = { check: async () => ({ active: false, checked: true, reason: 'trial_ended' }) };
+  await assert.rejects(service.startForUser({ orgId: 'org-a', sub: 'u', role: 'OWNER' }, 'inc'), (e) => e.getStatus() === 402);
+  assert.equal(fetched, false);
+});

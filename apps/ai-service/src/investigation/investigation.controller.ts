@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, NotFoundException, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AiAuthUser } from '../auth/auth-user.interface';
@@ -10,8 +10,9 @@ export class InvestigationController {
   constructor(private readonly investigations: InvestigationService) {}
 
   @Get()
-  list(@CurrentUser() user: AiAuthUser, @Query('limit', new ParseIntPipe({ optional: true })) limit?: number) {
-    return this.investigations.list(user, limit);
+  list(@CurrentUser() user: AiAuthUser, @Query('limit') limit?: string) {
+    // Absent or malformed limit falls back to the default instead of a 400.
+    return this.investigations.list(user, limit && /^\d+$/.test(limit) ? Number(limit) : undefined);
   }
 
   @Get('incidents/:incidentId')
