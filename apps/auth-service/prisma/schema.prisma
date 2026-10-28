@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/prisma"
 }
 
 datasource db {
@@ -36,6 +37,9 @@ model User {
   fullName        String
   role            UserRole  @default(VIEWER)
   isActive        Boolean   @default(true)
+  // Incremented on logout, deactivation, and role change. Refresh tokens carry
+  // the version they were issued with, so bumping it revokes every session.
+  tokenVersion    Int       @default(0)
   organizationId  String
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -47,6 +51,18 @@ model User {
   @@index([organizationId])
   @@index([email, deletedAt])
   @@index([deletedAt])
+}
+
+model OtpChallenge {
+  id         String   @id @default(cuid())
+  email      String
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int      @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([email, expiresAt])
 }
 
 model Team {

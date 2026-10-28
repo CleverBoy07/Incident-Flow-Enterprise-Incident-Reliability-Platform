@@ -7,6 +7,11 @@ export type JwtPayload = {
   role: Role;
 };
 
+export type RefreshPayload = JwtPayload & {
+  typ: 'refresh';
+  ver: number;
+};
+
 export type AuthTokens = {
   accessToken: string;
   refreshToken: string;
