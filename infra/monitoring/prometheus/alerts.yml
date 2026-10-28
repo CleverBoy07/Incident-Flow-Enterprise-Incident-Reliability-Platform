@@ -1,0 +1,40 @@
+groups:
+  - name: incidentflow
+    rules:
+      - alert: ServiceDown
+        expr: up{job="incidentflow"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.instance }} is not responding to scrapes"
+      - alert: HighHttp5xxRate
+        expr: |
+          sum by (service) (rate(incidentflow_http_requests_total{status="5xx"}[5m]))
+            / clamp_min(sum by (service) (rate(incidentflow_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service }} 5xx ratio above 5%"
+      - alert: OutboxBacklog
+        expr: incidentflow_outbox_oldest_pending_age_seconds > 120
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service }} outbox has events older than 2 minutes (broker down or relay stuck)"
+      - alert: OutboxDeadEvents
+        expr: increase(incidentflow_outbox_dispatch_total{outcome="dead"}[15m]) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service }} parked outbox events after exhausting retries"
+      - alert: EventsDeadLettered
+        expr: increase(incidentflow_events_consumed_total{outcome="dead_lettered"}[15m]) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: "Events dead-lettered on {{ $labels.queue }}"
+      - alert: HighP95Latency
+        expr: |
+          histogram_quantile(0.95, sum by (le, service) (rate(incidentflow_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.service }} p95 latency above 1s"

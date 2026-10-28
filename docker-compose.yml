@@ -1,16 +1,40 @@
-version: "3.9"
+# IncidentFlow local stack.
+#
+#   cp .env.example .env   # then replace every secret placeholder
+#   docker compose up -d --build
+#   open http://localhost
+#
+# Only the Nginx edge is published on all interfaces. Infrastructure and
+# service ports bind to 127.0.0.1 for local debugging only.
+
+x-service: &service
+  restart: unless-stopped
+  env_file: ["${ENV_FILE:-.env}"]
+  depends_on: &service-deps
+    migrate:
+      condition: service_completed_successfully
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+x-healthcheck: &healthcheck
+  interval: 15s
+  timeout: 3s
+  retries: 5
+  start_period: 20s
 
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: incident_postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-    ports:
-      - "5432:5432"
+    ports: ["127.0.0.1:5432:5432"]
     volumes:
       - incident_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -19,14 +43,11 @@ services:
       timeout: 5s
       retries: 8
 
-
   redis:
     image: redis:7-alpine
-    container_name: incident_redis
     restart: unless-stopped
-    ports:
-      - "6379:6379"
     command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6379:6379"]
     volumes:
       - incident_redis_data:/data
     healthcheck:
@@ -37,299 +58,158 @@ services:
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
-    container_name: incident_rabbitmq
     restart: unless-stopped
+    hostname: incident-rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST}
-    ports:
-      - "5672:5672"
-      - "15672:15672"
+    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+    volumes:
+      - incident_rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 15s
-      timeout: 5s
+      timeout: 10s
       retries: 8
 
   minio:
     image: minio/minio:RELEASE.2024-08-17T01-24-54Z
-    container_name: incident_minio
     restart: unless-stopped
     environment:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
-    ports:
-      - "9000:9000"
-      - "9001:9001"
     command: server /data --console-address ":9001"
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes:
       - incident_minio_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "mc", "ready", "local"]
       interval: 15s
       timeout: 5s
       retries: 8
 
-  api-gateway:
+  # Serial, fail-fast schema migration gate. Application services start only
+  # after it succeeds. It refuses to touch legacy `db push` schemas (P3005);
+  # see docs/PRISMA_MIGRATION_RUNBOOK.md.
+  migrate:
     build:
       context: .
-      dockerfile: apps/api-gateway/Dockerfile
-    container_name: incident_api_gateway
-    restart: unless-stopped
-    env_file:
-      - .env
-    ports:
-      - "8080:8080"
+      dockerfile: infra/migrate/Dockerfile
+    restart: "no"
+    env_file: ["${ENV_FILE:-.env}"]
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-      minio:
         condition: service_healthy
 
   auth-service:
-    build:
-      context: .
-      dockerfile: apps/auth-service/Dockerfile
-    container_name: incident_auth_service
-    restart: unless-stopped
-    env_file:
-      - .env
+    <<: *service
+    build: { context: ., dockerfile: apps/auth-service/Dockerfile }
     environment:
-      AUTH_SERVICE_PORT: ${AUTH_SERVICE_PORT}
-      DATABASE_URL: ${DATABASE_URL}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
-      JWT_ACCESS_EXPIRES: ${JWT_ACCESS_EXPIRES}
-      JWT_REFRESH_EXPIRES: ${JWT_REFRESH_EXPIRES}
-    ports:
-      - "4001:4001"
+      DATABASE_URL: ${AUTH_DATABASE_URL}
+    ports: ["127.0.0.1:4001:4001"]
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4001/health"] }
 
   incident-service:
-    build:
-      context: .
-      dockerfile: apps/incident-service/Dockerfile
-    container_name: incident_incident_service
-    restart: unless-stopped
-    env_file:
-      - .env
+    <<: *service
+    build: { context: ., dockerfile: apps/incident-service/Dockerfile }
     environment:
-      INCIDENT_SERVICE_PORT: ${INCIDENT_SERVICE_PORT}
       DATABASE_URL: ${INCIDENT_DATABASE_URL}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
-      RABBITMQ_HOST: ${RABBITMQ_HOST}
-      RABBITMQ_PORT: ${RABBITMQ_PORT}
-      RABBITMQ_USER: ${RABBITMQ_USER}
-      RABBITMQ_PASS: ${RABBITMQ_PASS}
-      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
-    ports:
-      - "4002:4002"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+    ports: ["127.0.0.1:4002:4002"]
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4002/health"] }
 
   notification-service:
-    build:
-      context: .
-      dockerfile: apps/notification-service/Dockerfile
-    container_name: incident_notification_service
-    restart: unless-stopped
-    env_file:
-      - .env
+    <<: *service
+    build: { context: ., dockerfile: apps/notification-service/Dockerfile }
     environment:
-      NOTIFICATION_SERVICE_PORT: ${NOTIFICATION_SERVICE_PORT}
       DATABASE_URL: ${NOTIFICATION_DATABASE_URL}
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
-      RABBITMQ_HOST: ${RABBITMQ_HOST}
-      RABBITMQ_PORT: ${RABBITMQ_PORT}
-      RABBITMQ_USER: ${RABBITMQ_USER}
-      RABBITMQ_PASS: ${RABBITMQ_PASS}
-      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
-    ports:
-      - "4003:4003"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    ports: ["127.0.0.1:4003:4003"]
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4003/health"] }
 
   analytics-service:
-    build:
-      context: .
-      dockerfile: apps/analytics-service/Dockerfile
-    container_name: incident_analytics_service
-    restart: unless-stopped
-    env_file:
-      - .env
+    <<: *service
+    build: { context: ., dockerfile: apps/analytics-service/Dockerfile }
     environment:
-      ANALYTICS_SERVICE_PORT: ${ANALYTICS_SERVICE_PORT}
       DATABASE_URL: ${ANALYTICS_DATABASE_URL}
-      RABBITMQ_HOST: ${RABBITMQ_HOST}
-      RABBITMQ_PORT: ${RABBITMQ_PORT}
-      RABBITMQ_USER: ${RABBITMQ_USER}
-      RABBITMQ_PASS: ${RABBITMQ_PASS}
-      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
-    ports:
-      - "4004:4004"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+    ports: ["127.0.0.1:4004:4004"]
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4004/health"] }
 
   audit-service:
-    build:
-      context: .
-      dockerfile: apps/audit-service/Dockerfile
-    container_name: incident_audit_service
-    restart: unless-stopped
-    env_file:
-      - .env
+    <<: *service
+    build: { context: ., dockerfile: apps/audit-service/Dockerfile }
     environment:
-      AUDIT_SERVICE_PORT: ${AUDIT_SERVICE_PORT}
       DATABASE_URL: ${AUDIT_DATABASE_URL}
-      RABBITMQ_HOST: ${RABBITMQ_HOST}
-      RABBITMQ_PORT: ${RABBITMQ_PORT}
-      RABBITMQ_USER: ${RABBITMQ_USER}
-      RABBITMQ_PASS: ${RABBITMQ_PASS}
-      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
-    ports:
-      - "4005:4005"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+    ports: ["127.0.0.1:4005:4005"]
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4005/health"] }
 
   file-service:
-    build:
-      context: .
-      dockerfile: apps/file-service/Dockerfile
-    container_name: incident_file_service
-    restart: unless-stopped
-    env_file:
-      - .env
+    <<: *service
+    build: { context: ., dockerfile: apps/file-service/Dockerfile }
     environment:
-      FILE_SERVICE_PORT: ${FILE_SERVICE_PORT}
       DATABASE_URL: ${FILE_DATABASE_URL}
-      MINIO_ENDPOINT: ${MINIO_ENDPOINT}
-      MINIO_PORT: ${MINIO_PORT}
-      MINIO_USE_SSL: ${MINIO_USE_SSL}
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
-      MINIO_BUCKET: ${MINIO_BUCKET}
-      SIGNED_URL_EXPIRY_SECONDS: ${SIGNED_URL_EXPIRY_SECONDS}
-    ports:
-      - "4006:4006"
+    ports: ["127.0.0.1:4006:4006"]
     depends_on:
-      postgres:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
+      <<: *service-deps
+      minio: { condition: service_healthy }
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4006/health"] }
 
   worker-service:
-    build:
-      context: .
-      dockerfile: apps/worker-service/Dockerfile
-    container_name: incident_worker_service
-    restart: unless-stopped
-    env_file:
-      - .env
+    <<: *service
+    build: { context: ., dockerfile: apps/worker-service/Dockerfile }
+    ports: ["127.0.0.1:4010:4010"]
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      incident-service: { condition: service_healthy }
+      notification-service: { condition: service_healthy }
+
+  ai-service:
+    <<: *service
+    build: { context: ., dockerfile: apps/ai-service/Dockerfile }
     environment:
-      WORKER_PORT: ${WORKER_PORT}
-      RABBITMQ_HOST: ${RABBITMQ_HOST}
-      RABBITMQ_PORT: ${RABBITMQ_PORT}
-      RABBITMQ_USER: ${RABBITMQ_USER}
-      RABBITMQ_PASS: ${RABBITMQ_PASS}
-      RABBITMQ_VHOST: ${RABBITMQ_VHOST}
-      REDIS_HOST: ${REDIS_HOST}
-      REDIS_PORT: ${REDIS_PORT}
-      INCIDENT_SERVICE_BASE_URL: ${INCIDENT_SERVICE_BASE_URL}
-      NOTIFICATION_SERVICE_BASE_URL: ${NOTIFICATION_SERVICE_BASE_URL}
-      ANALYTICS_SERVICE_BASE_URL: ${ANALYTICS_SERVICE_BASE_URL}
-      WORKER_ESCALATION_SCAN_CRON: ${WORKER_ESCALATION_SCAN_CRON}
-      WORKER_SLA_SCAN_CRON: ${WORKER_SLA_SCAN_CRON}
-      WORKER_DLQ_REPROCESS_CRON: ${WORKER_DLQ_REPROCESS_CRON}
-      WORKER_RETRY_SWEEP_CRON: ${WORKER_RETRY_SWEEP_CRON}
-    ports:
-      - "4010:4010"
-    depends_on:
-      rabbitmq:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      incident-service:
-        condition: service_started
-      notification-service:
-        condition: service_started
-      analytics-service:
-        condition: service_started
+      DATABASE_URL: ${AI_DATABASE_URL}
+    ports: ["127.0.0.1:4011:4011"]
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4011/health"] }
 
+  # Edge: serves the built SPA and proxies the APIs (same origin, no CORS).
   nginx:
-    build:
-      context: ./infra/nginx
-      dockerfile: Dockerfile
-    container_name: incident_nginx
+    build: { context: ., dockerfile: infra/nginx/Dockerfile }
     restart: unless-stopped
-    ports:
-      - "80:80"
+    ports: ["${EDGE_PORT:-80}:80"]
     depends_on:
-      api-gateway:
-        condition: service_started
-      auth-service:
-        condition: service_started
-      incident-service:
-        condition: service_started
-      notification-service:
-        condition: service_started
-      analytics-service:
-        condition: service_started
-      audit-service:
-        condition: service_started
-      file-service:
-        condition: service_started
-
-  frontend:
-    build:
-      context: .
-      dockerfile: apps/frontend/Dockerfile
-    container_name: incident_frontend
-    restart: unless-stopped
-    ports: ["3000:3000"]
+      auth-service: { condition: service_healthy }
+      incident-service: { condition: service_healthy }
+      notification-service: { condition: service_started }
+      analytics-service: { condition: service_started }
+      audit-service: { condition: service_started }
+      file-service: { condition: service_started }
+      ai-service: { condition: service_started }
 
   prometheus:
     image: prom/prometheus:v2.54.1
-    container_name: incident_prometheus
+    restart: unless-stopped
     volumes:
       - ./infra/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports: ["9090:9090"]
+      - ./infra/monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
 
   grafana:
     image: grafana/grafana:11.2.0
-    container_name: incident_grafana
-    ports: ["3001:3000"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
-      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3001:3000"]
+    depends_on: [prometheus]
 
 volumes:
   incident_postgres_data:
   incident_redis_data:
+  incident_rabbitmq_data:
   incident_minio_data:

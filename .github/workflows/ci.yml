@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: Build, type-check, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.12.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm prisma:generate
+      - run: pnpm -r build
+      - run: pnpm -r test
+      - name: Dependency audit (high+)
+        run: pnpm audit --prod --audit-level high
+        continue-on-error: true
+
+  integration:
+    name: Migrations + real Postgres/RabbitMQ reliability tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: t, POSTGRES_PASSWORD: t, POSTGRES_DB: it }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U t -d it" --health-interval 5s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:3.13-alpine
+        env: { RABBITMQ_DEFAULT_USER: t, RABBITMQ_DEFAULT_PASS: t }
+        ports: ['5672:5672']
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity" --health-interval 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 9.12.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm prisma:generate
+      - run: pnpm -r build
+      - name: Apply every migration to an empty database and assert zero drift
+        run: |
+          for s in auth incident notification analytics audit file ai; do
+            schema=$s; [ "$s" = file ] && schema=files
+            url="postgresql://t:t@localhost:5432/it?schema=${schema}"
+            DATABASE_URL="$url" apps/auth-service/node_modules/.bin/prisma migrate deploy --schema "apps/${s}-service/prisma/schema.prisma"
+            DATABASE_URL="$url" apps/auth-service/node_modules/.bin/prisma migrate diff --from-url "$url" --to-schema-datamodel "apps/${s}-service/prisma/schema.prisma" --exit-code
+          done
+      - name: Real-infrastructure tests
+        env:
+          INTEGRATION_INCIDENT_DATABASE_URL: postgresql://t:t@localhost:5432/it?schema=incident
+          INTEGRATION_AI_DATABASE_URL: postgresql://t:t@localhost:5432/it?schema=ai
+          INTEGRATION_RABBITMQ: localhost:5672:t:t
+        run: pnpm test:integration
+
+  docker:
+    name: Compose config + image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose config --quiet
+      - run: docker compose build migrate nginx incident-service

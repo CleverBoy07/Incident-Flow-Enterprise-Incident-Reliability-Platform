@@ -2,7 +2,7 @@
   "name": "incident-flow",
   "version": "1.0.0",
   "private": true,
-  "description": "Enterprise Incident & Reliability Platform",
+  "description": "IncidentFlow by Chaitanya Batole \u2014 multi-tenant incident management with reliable event delivery and AI-assisted investigation",
   "license": "UNLICENSED",
   "packageManager": "pnpm@9.12.0",
   "scripts": {
@@ -13,7 +13,9 @@
     "build": "pnpm -r build",
     "dev": "pnpm -r --parallel dev",
     "docker:up": "docker compose up --build",
-    "docker:down": "docker compose down -v"
+    "docker:down": "docker compose down",
+    "prisma:generate": "pnpm -r --filter \"./apps/*-service\" prisma:generate",
+    "test:integration": "pnpm --filter @incident/incident-service --filter @incident/ai-service test:integration"
   },
   "devDependencies": {
     "prettier": "^3.3.3",

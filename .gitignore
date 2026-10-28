@@ -35,3 +35,7 @@ logs/
 
 # Docker
 *.pid
+
+# Generated Prisma clients and local tooling
+**/generated/
+.venv/
