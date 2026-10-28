@@ -14,3 +14,4 @@ export * from './notifications/notification.events';
 export * from './analytics/analytics.events';
 
 export * from './audit/audit.events';
+export * from './events/validate';

@@ -40,6 +40,27 @@ export class RedisCache {
     return this.client.del(key);
   }
 
+  async delByPrefix(prefix: string): Promise<number> {
+    let cursor = '0';
+    let deleted = 0;
+    do {
+      const [nextCursor, keys] = await this.client.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', 100);
+      cursor = nextCursor;
+      if (keys.length > 0) deleted += await this.client.del(...keys);
+    } while (cursor !== '0');
+    return deleted;
+  }
+
+  async releaseLock(key: string, value: string): Promise<boolean> {
+    const deleted = await this.client.eval(
+      'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+      1,
+      key,
+      value,
+    );
+    return deleted === 1;
+  }
+
   async setNx(key: string, value: string, ttlSeconds: number): Promise<boolean> {
     const result = await this.client.set(key, value, 'EX', ttlSeconds, 'NX');
     return result === 'OK';

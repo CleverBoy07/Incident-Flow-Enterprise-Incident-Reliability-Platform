@@ -3,12 +3,16 @@ export async function withTimeout<T>(
   timeoutMs: number,
   timeoutMessage = 'Operation timed out',
 ): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    const id = setTimeout(() => {
-      clearTimeout(id);
+    timeoutId = setTimeout(() => {
       reject(new Error(timeoutMessage));
     }, timeoutMs);
   });
 
-  return Promise.race([promiseFactory(), timeoutPromise]);
+  try {
+    return await Promise.race([promiseFactory(), timeoutPromise]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }

@@ -13,6 +13,10 @@ export function createLogger(service: string, level = process.env.LOG_LEVEL ?? '
     level,
     base: { service },
     timestamp: pino.stdTimeFunctions.isoTime,
+    redact: {
+      paths: ['req.headers.authorization', 'password', 'passwordHash', 'token', 'accessToken', 'refreshToken', 'code', 'otp'],
+      censor: '[REDACTED]',
+    },
   };
 
   return pino(options);
