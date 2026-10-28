@@ -1,0 +1,80 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BillingProvider {
+  RAZORPAY
+  STRIPE
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum PaymentStatus {
+  SUCCEEDED
+  FAILED
+}
+
+/// One per organization. Created lazily on first touch, which starts the trial.
+model BillingAccount {
+  organizationId         String             @id
+  status                 SubscriptionStatus @default(TRIALING)
+  trialEndsAt            DateTime
+  provider               BillingProvider?
+  providerCustomerId     String?
+  providerSubscriptionId String?            @unique
+  currency               String?
+  currentPeriodEnd       DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  graceUntil             DateTime?
+  /// Provider timestamp of the newest status-changing event applied (ordering guard).
+  lastEventAt            DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  payments               Payment[]
+
+  @@index([status])
+}
+
+model Payment {
+  id                String          @id @default(cuid())
+  organizationId    String
+  provider          BillingProvider
+  providerPaymentId String
+  amountMinor       Int
+  currency          String
+  status            PaymentStatus
+  paidAt            DateTime
+  invoiceUrl        String?
+  createdAt         DateTime        @default(now())
+  account           BillingAccount  @relation(fields: [organizationId], references: [organizationId])
+
+  @@unique([provider, providerPaymentId])
+  @@index([organizationId, paidAt])
+}
+
+/// Webhook ledger: the unique (provider, eventId) makes processing idempotent.
+model WebhookEvent {
+  id             String          @id @default(cuid())
+  provider       BillingProvider
+  eventId        String
+  type           String
+  organizationId String?
+  outcome        String
+  detail         String?
+  receivedAt     DateTime        @default(now())
+
+  @@unique([provider, eventId])
+  @@index([receivedAt])
+}
