@@ -17,11 +17,12 @@ sequenceDiagram
 
   Responder->>Edge: POST /incidents/ + JWT + x-idempotency-key
   Edge->>Incident: Proxied request
-  Incident->>Redis: Check cached result / acquire key
-  Incident->>DB: Validate local service; create incident and activity
+  Incident->>Redis: Check cached result for (org, user, key) / acquire key
+  Incident->>DB: BEGIN; create incident + activity + OutboxEvent; COMMIT
   DB-->>Incident: Committed incident
-  Incident->>MQ: publish incident.created
-  Incident->>WS: emit incident.created
+  Incident->>WS: emit incident.created (tenant room)
+  Note over Incident,MQ: OutboxRelay (kicked + 1s poll): claim SKIP LOCKED, publish with confirm, mark published
+  Incident->>MQ: incident.created (messageId = eventId)
   Incident->>Redis: Store idempotent response; release lock
   Incident-->>Responder: 201 incident
   MQ-->>Analytics: incident.created
@@ -31,16 +32,16 @@ sequenceDiagram
 
   Responder->>Edge: PATCH /incidents/{id}/status
   Edge->>Incident: Status request
-  Incident->>DB: Update status/timestamp; write activity
-  Incident->>MQ: publish incident.status_changed
+  Incident->>DB: BEGIN; compare-and-set status; activity; OutboxEvent; COMMIT (400 invalid move, 409 concurrent)
+  Incident->>MQ: incident.status_changed via outbox relay
   Incident->>WS: emit incident.updated
   MQ-->>Analytics: Update metric/projection
   MQ-->>Audit: Write status-change audit record
 
-  Note over Notify,MQ: Notification requests publish notification.queued
+  Note over Notify,MQ: POST /notifications commits row + notification.queued outbox event
   MQ-->>Notify: Consume notification.jobs
-  Notify->>Notify: Deliver via provider; update status
-  Notify->>MQ: publish notification.sent or notification.failed
+  Notify->>Notify: Claim delivery lease; deliver via provider; mark SENT or FAILED
+  Notify->>MQ: notification.sent via outbox relay
   MQ-->>Audit: Record notification lifecycle
 ```
 
@@ -52,10 +53,17 @@ sequenceDiagram
 | `incident.status_changed` | Updates status and the corresponding transition timestamp | Cache invalidation, realtime `incident.updated`, analytics and audit projections |
 | `incident.comment_added` | Adds comment and activity | Realtime `incident.comment.added`, audit projection |
 | `notification.queued` | Creates or queues a notification record | Notification consumer dispatches to a provider |
-| `notification.sent` / `notification.failed` | Updates notification delivery result | Audit projection; failed work may reach the notification DLQ |
+| `notification.sent` | Records delivery | Audit projection |
 
 ## Failure Handling
 
-Incident creation uses a Redis idempotency key. A repeat request returns the stored result; a concurrent request with the same key is rejected as in progress. Event publication is retried behind a circuit breaker. Consumers acknowledge messages only after their local work succeeds; unsuccessful notification jobs are sent to `notification.dlq`, where the worker performs scheduled reprocessing.
+Incident creation uses a Redis idempotency key scoped to the tenant and user. A repeat request returns
+the stored result; a concurrent request with the same key gets 409. Events are never published inline:
+they are committed with the business change and published by the outbox relay, so a broker outage
+delays but never loses them. Consumers validate contracts, acknowledge only after their local work and
+checkpoint succeed, retry failures through TTL delay queues (1 s, 5 s, 30 s, 2 min), and dead-letter
+after the attempt limit. Failed notification jobs land in `notification.dlq`, which the worker re-drives.
 
-The worker's escalation, SLA, retry, and DLQ sweeps use Redis locks to avoid duplicate execution across replicas. Cron cadence is configured through `WORKER_*_CRON` environment variables.
+The worker's escalation, SLA, retry, and DLQ sweeps use Redis locks to avoid duplicate execution across
+replicas. Cron cadence is configured through `WORKER_*_CRON` environment variables. Full detail:
+[reliability.md](reliability.md).

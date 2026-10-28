@@ -1,93 +1,119 @@
-# HTTP API
+# API reference
 
-Nginx is the external entry point. Direct service routes below are relative to `http://localhost` when running Compose. The API gateway separately exposes `/api/v1`, `/api/docs`, and `/api/v1/health` on port 8080.
+All browser traffic goes through the Nginx edge (same origin). Paths below are relative to the edge
+(`http://localhost` locally). Unless noted, routes require `Authorization: Bearer <accessToken>`.
+The organization is always taken from the token; any `organizationId` in a body or query is ignored.
 
-## Auth
+Errors use NestJS's shape: `{ "statusCode": 400, "message": "…" | ["…"], "error": "Bad Request" }`.
+Unknown body fields are rejected (`forbidNonWhitelisted`). Cross-tenant IDs return **404**.
 
-| Method | Route | Description |
-| --- | --- | --- |
-| `POST` | `/auth/register` | Register a user and organization membership |
-| `POST` | `/auth/login` | Obtain JWT credentials |
-| `GET` | `/auth/me` | Return the authenticated user |
+## Auth (`auth-service`)
 
-`GET /auth/me` requires `Authorization: Bearer <access-token>`.
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| POST | `/auth/register` | — | Creates a **new** organization and its OWNER. Body: `email, fullName, password, organizationName, organizationSlug` (`^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$`). 409 if the email or slug is taken. Rate limited 10/min/IP |
+| POST | `/auth/login` | — | `{ email, password }` → `200 { user, tokens: { accessToken, refreshToken } }`. Email is case-insensitive |
+| POST | `/auth/refresh` | — | `{ refreshToken }` → new token pair. 401 if expired, revoked, not a refresh token, or the user is inactive |
+| POST | `/auth/logout` | ✔ | Revokes all refresh tokens of the caller (`tokenVersion++`) |
+| GET | `/auth/me` | ✔ | User + organization |
+| GET | `/auth/users?page&limit&search&role&isActive` | OWNER/ADMIN | Paginated `{ items, total, page, limit }` |
+| POST | `/auth/users` | OWNER/ADMIN | `{ email, fullName, role, initialPassword }`. Only an OWNER may create an OWNER |
+| PATCH | `/auth/users/:id/role` | OWNER/ADMIN | `{ role }`; revokes the user's refresh tokens; last owner protected |
+| PATCH | `/auth/users/:id/status` | OWNER/ADMIN | `{ isActive }`; deactivation revokes refresh tokens; cannot deactivate yourself |
 
-## Incidents
+Password policy: 10–128 characters with an uppercase letter, a lowercase letter, and a digit.
 
-All incident routes require a bearer token. Create, status change, and comment operations are role-restricted; available roles are `OWNER`, `ADMIN`, `RESPONDER`, and `VIEWER`.
+## Incidents and services (`incident-service`)
 
-| Method | Route | Description |
-| --- | --- | --- |
-| `POST` | `/incidents/` | Create an incident |
-| `GET` | `/incidents/` | List incidents with optional filters and pagination |
-| `GET` | `/incidents/{incidentId}` | Get incident details, comments, attachments, and activity |
-| `PATCH` | `/incidents/{incidentId}/status` | Change incident status |
-| `POST` | `/incidents/{incidentId}/comments` | Add a comment |
-| `GET` | `/incidents/{incidentId}/activity` | List incident activity |
+| Method | Path | Roles | Notes |
+| --- | --- | --- | --- |
+| GET | `/services` | any | Active services of the organization |
+| POST | `/services` | OWNER/ADMIN | `{ name, slug, description? }`; 409 on duplicate slug |
+| POST | `/incidents` | OWNER/ADMIN/RESPONDER | Header `x-idempotency-key` (8–128 chars `[A-Za-z0-9._:-]`) **required**. Body `{ title(5–200), description(10–10000), severity: SEV1–SEV4, serviceId, responderIds? }`. Replays return the original response; a concurrent duplicate gets 409 |
+| GET | `/incidents?page&limit&status&severity&search` | any | `{ items, pagination: { page, limit, total, totalPages } }` (cached 20 s per tenant+query; invalidated on writes) |
+| GET | `/incidents/:id` | any | Incident with service, responders, comments, attachments, recent activity |
+| PATCH | `/incidents/:id/status` | OWNER/ADMIN/RESPONDER | `{ status, note? }`. Allowed moves below; 400 for an invalid move, 409 if the status changed concurrently |
+| PUT | `/incidents/:id/responders` | OWNER/ADMIN/RESPONDER | `{ userIds: string[] }` (≤30) — sets the responder list |
+| POST | `/incidents/:id/comments` | any role | `{ message (1–2000) }` |
+| GET | `/incidents/:id/comments` | any | Newest first |
+| GET | `/incidents/:id/activity` | any | Timeline entries: `INCIDENT_CREATED`, `INCIDENT_STATUS_CHANGED` (`{from,to,note}`), `INCIDENT_COMMENT_ADDED`, `INCIDENT_RESPONDERS_CHANGED` |
 
-Creation requires an `x-idempotency-key` header. A successful request includes `x-correlation-id`; send one in the request to preserve a caller-provided trace ID.
+Status machine (CLOSED is terminal; RESOLVED can be reopened):
 
-```json
-{
-  "title": "Checkout requests are failing",
-  "description": "5xx responses exceed the service error budget.",
-  "severity": "SEV2",
-  "serviceId": "service_12345678",
-  "responderIds": ["user_12345678"],
-  "tags": ["checkout", "production"]
-}
+```
+OPEN          → ACKNOWLEDGED | INVESTIGATING | MITIGATED | RESOLVED
+ACKNOWLEDGED  → INVESTIGATING | MITIGATED | RESOLVED
+INVESTIGATING → MITIGATED | RESOLVED
+MITIGATED     → INVESTIGATING | RESOLVED
+RESOLVED      → INVESTIGATING | CLOSED
 ```
 
-The accepted incident statuses are `OPEN`, `ACKNOWLEDGED`, `INVESTIGATING`, `MITIGATED`, `RESOLVED`, and `CLOSED`. A status update accepts `status` and optional `note`.
+The first move out of OPEN records `acknowledgedAt/By` (MTTA); RESOLVED records `resolvedAt/By`.
 
-## Notifications
+## Files (`file-service`)
 
-| Method | Route | Description |
+| Method | Path | Notes |
 | --- | --- | --- |
-| `POST` | `/notifications/` | Queue a notification |
-| `GET` | `/notifications/?limit=50` | List recent notifications |
+| POST | `/files/upload` | `multipart/form-data`: `file` (≤20 MB), optional `incidentId`. Allowed: text/plain, text/markdown, text/csv, application/json, application/yaml, PDF, PNG, JPEG, GIF, WebP — verified by content (magic bytes / UTF-8), not by the client's claim |
+| GET | `/files?incidentId=` | Up to 100 most recent uploaded files (optionally for one incident) |
+| GET | `/files/:id/content` | Streams the file (`Content-Disposition: attachment`, `nosniff`) |
+| DELETE | `/files/:id` | Soft delete; first invalidates any knowledge indexed from it |
+| POST | `/files/initiate-upload`, `/files/complete-upload` | Presigned flow for API clients that can reach object storage; completion trusts only `statObject` |
+| GET | `/files/:id/download-url` | Presigned URL (only useful when MinIO is reachable by the client) |
 
-```json
-{
-  "organizationId": "org_12345678",
-  "recipientUserId": "user_12345678",
-  "channel": "EMAIL",
-  "subject": "Incident acknowledged",
-  "message": "The incident has been acknowledged.",
-  "metadata": { "incidentId": "incident_123" }
-}
-```
+## Notifications (`notification-service`)
 
-Supported contract channels are `EMAIL`, `SMS`, `SLACK`, `WEBHOOK`, and `IN_APP`; the current provider implementation dispatches email, webhook, and in-app notifications. A queued request returns `{ "success": true, "id": "...", "status": "QUEUED" }`.
+| Method | Path | Roles | Notes |
+| --- | --- | --- | --- |
+| POST | `/notifications` | OWNER/ADMIN/RESPONDER | `{ recipientUserId, channel: EMAIL\|WEBHOOK\|IN_APP\|SMS\|SLACK, subject, message, metadata? }` → `{ success, id, status: "QUEUED" }`. Row + event committed atomically (outbox) |
+| GET | `/notifications?limit=` | any | Newest first, `limit` clamped to 1–200 |
 
-## Analytics and Audit
+SMS and Slack have no provider and are recorded as `NOT_CONFIGURED` failures, never as sent.
 
-| Method | Route | Description |
-| --- | --- | --- |
-| `GET` | `/analytics/overview?organizationId=...` | Aggregated incident metrics |
-| `GET` | `/analytics/incidents?organizationId=...&limit=50` | Incident projections and metrics |
-| `GET` | `/analytics/daily?organizationId=...&days=14` | Daily aggregates |
-| `GET` | `/audit/` | Filtered audit log entries |
+## Analytics and audit
 
-Analytics and audit results are event-driven projections and can lag the Incident service briefly.
+| Method | Path | Roles | Notes |
+| --- | --- | --- | --- |
+| GET | `/analytics/overview` | any | Totals (open, resolved, SLA breaches) and average MTTA/MTTR |
+| GET | `/analytics/incidents?limit=` | any | Incident projections |
+| GET | `/analytics/daily?days=` | any | Daily opened/resolved counts |
+| GET | `/audit?action&entityType&entityId&actorUserId&page&limit` | OWNER/ADMIN | `{ items, pagination }` |
 
-## Files
+Both are event-driven projections and may lag writes by a fraction of a second.
 
-| Method | Route | Description |
-| --- | --- | --- |
-| `POST` | `/files/initiate-upload` | Create metadata and a MinIO upload request |
-| `POST` | `/files/complete-upload` | Mark an upload complete |
-| `GET` | `/files/{fileId}/download-url` | Obtain a signed download URL |
-| `GET` | `/files/?organizationId=...&incidentId=...` | List an incident's files |
-| `DELETE` | `/files/{fileId}?organizationId=...` | Soft-delete a file record |
+## AI (`ai-service`, proxied under `/ai/`)
 
-## Health and Realtime
+| Method | Path | Roles | Notes |
+| --- | --- | --- | --- |
+| GET | `/ai/investigations?limit=` | any | Recent investigations with top hypotheses |
+| GET | `/ai/investigations/incidents/:incidentId` | any | Investigation with hypotheses, evidence, tool calls, recommendations (empty body if none) |
+| POST | `/ai/investigations/incidents/:incidentId/investigate` | any | `202 { id, status }`; runs asynchronously |
+| POST | `/ai/knowledge/files/:fileId/index` | OWNER/ADMIN | `{ documentType: RUNBOOK\|POSTMORTEM\|…, service? }` → `{ status, documentId, chunks, retrieval: "lexical"\|"hybrid" }` |
 
-- `GET /healthz`: Nginx edge health response.
-- `GET /api/v1/health`: API gateway health response.
-- `GET /health` on each service port: service health response.
-- Socket.IO clients can connect to the Incident service namespace `/incidents`. The service emits `incident.created`, `incident.updated`, and `incident.comment.added`.
+## Realtime (Socket.IO)
 
-## Errors
+Connect to namespace `/incidents` with path `/socket.io` and `auth: { token: <accessToken> }`. The server
+verifies the token and joins the socket to `organization:<orgId>`; clients cannot choose rooms. Events:
+`incident.created`, `incident.updated`, `incident.comment.added` (payloads omit `organizationId`).
+Invalid or expired tokens fail with `unauthorized`; the bundled client refreshes and reconnects, and
+emits a local `resync` after reconnecting so views refetch.
 
-The API gateway returns structured error responses with `success`, `statusCode`, `path`, `method`, `message`, and `timestamp`. Individual services use NestJS validation with whitelist and forbidden-extra-property handling, so clients should send only documented fields and valid enum values.
+## Domain events (RabbitMQ, topic exchange `incident.events`)
+
+Envelope: `{ eventId (uuid, = outbox row id), type, occurredAt (ISO), schemaVersion: 1, payload }`;
+AMQP `messageId = eventId`. Schemas: [`packages/contracts`](../packages/contracts/src).
+
+| Type | Producer | Payload | Consumers |
+| --- | --- | --- | --- |
+| `incident.created` | incident (outbox) | `incidentId, organizationId, title, severity, status, createdByUserId` | analytics, audit, ai |
+| `incident.status_changed` | incident (outbox) | `incidentId, organizationId, previousStatus, newStatus, changedByUserId, note?` | analytics, audit, ai |
+| `incident.comment_added` | incident (outbox) | `incidentId, organizationId, commentId, authorUserId, message` | audit |
+| `notification.queued` | notification (outbox), worker retry sweep | `notificationId, organizationId, recipientUserId, channel, subject` | notification, audit |
+| `notification.sent` | notification (outbox) | `notificationId, providerMessageId?, sentAt` | audit |
+| `incident.escalated`, `analytics.sla.breach_detected`, `worker.dlq.reprocess.executed` | worker (direct) | — | none yet |
+
+## Health and metrics
+
+- `GET /healthz` — edge liveness.
+- `GET /health` — each service (internal port).
+- `GET /metrics` — Prometheus exposition on each service's internal port; **not** reachable via the edge.

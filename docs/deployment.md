@@ -1,70 +1,96 @@
 # Deployment
 
-## Local Stack
-
-The local environment is defined in `docker-compose.yml`.
+## Local / single host (Docker Compose)
 
 ```bash
-# Create .env with the variables listed below.
-docker compose up --build
+cp .env.example .env          # replace every replace_with_… value
+docker compose up -d --build
+docker compose ps             # all services healthy; `migrate` exited 0
 ```
 
-The compose file starts PostgreSQL, Redis, RabbitMQ, MinIO, all application services, Nginx, Prometheus, and Grafana. PostgreSQL, Redis, RabbitMQ, and MinIO have health checks; dependent services wait for those checks before starting.
+Startup order is enforced by Compose:
 
-| Endpoint | Address |
+1. `postgres`, `redis`, `rabbitmq`, `minio` become healthy.
+2. `migrate` (one-shot, [infra/migrate](../infra/migrate)) runs `prisma migrate deploy` for the seven
+   schemas serially and exits. Any failure stops the rollout.
+3. Services start only after `migrate` completed successfully; each has an HTTP health check.
+4. `nginx` (edge) starts after auth and incident are healthy; it serves the SPA built into its image.
+
+Only the edge port (`EDGE_PORT`, default 80) is published on all interfaces; everything else binds to
+`127.0.0.1`. Run several isolated stacks with `docker compose -p <name> --env-file <file> …`
+(`ENV_FILE` selects the env file the services load).
+
+### Persistent data and the migration gate
+
+Volumes: `incident_postgres_data`, `incident_redis_data`, `incident_rabbitmq_data`, `incident_minio_data`.
+`make down` keeps volumes. **Never run `docker compose down -v` against data you need.**
+
+Databases created by earlier versions with `prisma db push` have tables but no migration history.
+`prisma migrate deploy` refuses to touch them (error P3005) — verified against a db-push-created schema
+with data, which was left unchanged. The `migrate` job therefore fails and services do not start until
+the schema has been baselined following [PRISMA_MIGRATION_RUNBOOK.md](PRISMA_MIGRATION_RUNBOOK.md).
+This is intentional: no automated process marks migrations applied on an unverified database.
+
+New migrations added in this release (all additive, verified on clean databases with zero drift):
+
+| Schema | Migration | Change |
+| --- | --- | --- |
+| auth | `20261028000000_user_token_version` | `User.tokenVersion INT NOT NULL DEFAULT 0` |
+| incident | `20261028000100_transactional_outbox` | `OutboxEvent` table + 2 indexes |
+| notification | `20261028000200_outbox_and_delivery_lease` | `OutboxEvent` table + indexes; `Notification.deliveryLockedUntil` |
+
+## CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml))
+
+| Job | What it proves |
 | --- | --- |
-| Public edge / frontend | `http://localhost` |
-| API gateway | `http://localhost:8080/api/v1` |
-| Gateway Swagger UI | `http://localhost:8080/api/docs` |
-| RabbitMQ management | `http://localhost:15672` |
-| MinIO console | `http://localhost:9001` |
-| Prometheus | `http://localhost:9090` |
-| Grafana | `http://localhost:3001` |
+| `build-test` | Clean install from the lockfile, Prisma generation, type-checked build of every package (frontend included), all unit/contract tests, advisory dependency audit |
+| `integration` | Every migration history applies to an empty PostgreSQL with **zero drift** against the Prisma schema; real PostgreSQL + RabbitMQ reliability and retrieval tests |
+| `docker` | `docker compose config` and image builds for the migrator, edge (SPA build), and a service |
 
-To stop local infrastructure and remove volumes:
+CI has not been run on GitHub from this environment (no push was made); the same commands were run
+locally — see [testing.md](testing.md).
 
-```bash
-docker compose down -v
-```
+## Production recommendations
 
-## Required Configuration
+This repository is deployable as-is to **one VM** with Compose behind a TLS-terminating load balancer,
+which is proportionate for a team-scale incident tool. Recommended managed equivalents when moving to
+a cloud provider (no cloud resources were created as part of this work):
 
-Create a root `.env` before running Compose. The repository does not currently include a root `.env.example`. At minimum provide the PostgreSQL credentials and database URLs, RabbitMQ credentials and vhost, MinIO access keys, JWT access and refresh secrets, service ports, and frontend/gateway origin settings.
+| Concern | AWS | Azure |
+| --- | --- | --- |
+| Containers | ECS Fargate (one service per app) | Azure Container Apps |
+| PostgreSQL | RDS for PostgreSQL 16 (Multi-AZ, PITR) | Azure Database for PostgreSQL Flexible Server |
+| RabbitMQ | Amazon MQ for RabbitMQ | RabbitMQ on AKS / Container Apps (no first-party managed RabbitMQ) |
+| Redis | ElastiCache | Azure Cache for Redis |
+| Objects | S3 (MinIO client is S3-compatible) | Blob Storage via S3 gateway or SDK change |
+| Secrets | Secrets Manager / SSM | Key Vault |
+| Edge/TLS | ALB + ACM (keep Nginx for SPA + routing, or CloudFront + ALB path routing) | Application Gateway / Front Door |
+| Metrics | Amazon Managed Prometheus + Grafana | Azure Monitor managed Prometheus + Managed Grafana |
 
-The Compose services consume these groups of variables:
+AWS is the simpler fit because of Amazon MQ for RabbitMQ.
 
-| Group | Variables |
-| --- | --- |
-| PostgreSQL | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, and per-service `*_DATABASE_URL` |
-| Redis | `REDIS_HOST`, `REDIS_PORT` or `REDIS_URL` |
-| RabbitMQ | `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASS`, `RABBITMQ_VHOST` |
-| Auth | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_EXPIRES`, `JWT_REFRESH_EXPIRES` |
-| Object storage | `MINIO_ENDPOINT`, `MINIO_PORT`, `MINIO_USE_SSL`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `SIGNED_URL_EXPIRY_SECONDS` |
-| Worker | `WORKER_ESCALATION_SCAN_CRON`, `WORKER_SLA_SCAN_CRON`, `WORKER_DLQ_REPROCESS_CRON`, `WORKER_RETRY_SWEEP_CRON` |
+Production checklist:
 
-Do not commit real secrets. Use a secret manager in non-local environments and supply values at container runtime.
+- Terminate TLS in front of Nginx; add `Strict-Transport-Security`; set `real_ip_header` /
+  `set_real_ip_from` so rate limits key on the client, not the load balancer.
+- Inject every secret from a secret manager; use distinct `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET`,
+  `WORKER_SERVICE_TOKEN`, and `AI_SERVICE_TOKEN`; rotate MinIO/RabbitMQ/Postgres defaults.
+- Run the `migrate` image as a one-off pre-deploy task (never in replica entrypoints); take a verified
+  backup first.
+- Multiple incident-service replicas are safe for the outbox (SKIP LOCKED + leases) and Socket.IO only
+  with a shared adapter (Redis adapter) — **not implemented**; run one replica or add the adapter.
+- Configure an egress proxy for webhooks (DNS-rebinding defence).
 
-## Database Lifecycle
+## Rollback
 
-Each Prisma-owning service has a schema in `apps/<service>/prisma/schema.prisma`. Generate clients and run migrations from the appropriate workspace after dependencies are installed:
+- **Application:** redeploy the previous image tags. All migrations in this release are additive, so the
+  previous version runs against the new schema (it ignores `OutboxEvent`, `tokenVersion`,
+  `deliveryLockedUntil`). Rolled-back incident/notification code publishes directly again, so drain the
+  outbox first (`incidentflow_outbox_pending_events == 0`) to avoid stranding events.
+- **Schema:** forward-fix only. Do not `migrate resolve --rolled-back` or drop tables on a live database;
+  restore from backup if a migration is destructive (none are in this release).
 
-```bash
-pnpm --filter @incident/auth-service prisma:generate
-pnpm --filter @incident/auth-service prisma:migrate
-```
+## Public website
 
-Repeat for Incident, Notification, Analytics, Audit, and File services, using their own workspace names and database URLs. Apply production migrations with each service's `prisma:deploy` command where available.
-
-## Edge Routing and Health
-
-Nginx listens on port 80 and routes `/auth/`, `/incidents/`, `/notifications/`, `/analytics/`, `/audit/`, and `/files/` directly to the named service. `/api/` reaches the API gateway, while `/healthz` is an Nginx liveness response. Nginx request logs are JSON-formatted and include request/upstream timing fields.
-
-All Nest services expose `GET /health` on their own port. The API gateway enables `helmet`, CORS, validation, global exception handling, and request throttling. Configure `CORS_ORIGIN`, `THROTTLE_TTL`, and `THROTTLE_LIMIT` according to the deployed frontend and traffic profile.
-
-## Production Notes
-
-- Put TLS termination and certificate renewal in front of, or directly in, Nginx.
-- Do not expose PostgreSQL, Redis, RabbitMQ, or MinIO ports publicly outside trusted networks.
-- Run at least two replicas for stateless HTTP services. Redis locks prevent duplicate scheduled worker execution, but worker jobs must remain idempotent.
-- Back up PostgreSQL and MinIO volumes, and monitor RabbitMQ queue depth and DLQ growth.
-- Configure Prometheus scraping and Grafana dashboards from `infra/monitoring` before relying on those services for alerting.
+The landing page ships with the app at `/`. No public domain or hosting was configured or verified in
+this work; any public URL must be set up and checked separately.

@@ -121,3 +121,17 @@ Analytics and Audit both include an `EventCheckpoint` table keyed by event ID to
 ## Lifecycle and Retention
 
 Primary business records use timestamps and most mutable records include `deletedAt` for soft deletion. Incident status progresses through `OPEN`, `ACKNOWLEDGED`, `INVESTIGATING`, `MITIGATED`, `RESOLVED`, and `CLOSED`. The schema records acknowledgement, mitigation, resolution, and closure timestamps for analytics calculations.
+
+
+## Additions on 2026-10-28
+
+- **auth.User.tokenVersion** `INT NOT NULL DEFAULT 0` — embedded in refresh tokens; incremented on logout,
+  deactivation, and role change to revoke sessions.
+- **incident.OutboxEvent** and **notification.OutboxEvent** — `id` (event id, PK), `aggregateType`,
+  `aggregateId`, `organizationId`, `type`, `payload JSONB`, `occurredAt`, `createdAt`, `availableAt`,
+  `attempts`, `lockedUntil`, `lockedBy`, `publishedAt`, `deadAt`, `lastError`. Indexes:
+  `(publishedAt, deadAt, availableAt, createdAt)` for relay claims and `(aggregateId, createdAt)`.
+- **notification.Notification.deliveryLockedUntil** — delivery lease preventing concurrent double sends.
+
+`auth.OtpChallenge` is no longer used by any endpoint; it is retained because dropping it would be a
+destructive migration.
