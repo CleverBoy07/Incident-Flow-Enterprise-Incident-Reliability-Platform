@@ -156,6 +156,17 @@ services:
       minio: { condition: service_healthy }
     healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4006/health"] }
 
+  billing-service:
+    <<: *service
+    build: { context: ., dockerfile: apps/billing-service/Dockerfile }
+    environment:
+      DATABASE_URL: ${BILLING_DATABASE_URL}
+    ports: ["127.0.0.1:4007:4007"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    healthcheck: { <<: *healthcheck, test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4007/health"] }
+
   worker-service:
     <<: *service
     build: { context: ., dockerfile: apps/worker-service/Dockerfile }
@@ -187,6 +198,7 @@ services:
       audit-service: { condition: service_started }
       file-service: { condition: service_started }
       ai-service: { condition: service_started }
+      billing-service: { condition: service_started }
 
   prometheus:
     image: prom/prometheus:v2.54.1

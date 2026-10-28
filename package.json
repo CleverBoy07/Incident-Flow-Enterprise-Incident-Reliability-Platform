@@ -15,7 +15,7 @@
     "docker:up": "docker compose up --build",
     "docker:down": "docker compose down",
     "prisma:generate": "pnpm -r --filter \"./apps/*-service\" prisma:generate",
-    "test:integration": "pnpm --filter @incident/incident-service --filter @incident/ai-service test:integration"
+    "test:integration": "pnpm --filter @incident/incident-service --filter @incident/ai-service --filter @incident/billing-service test:integration"
   },
   "devDependencies": {
     "prettier": "^3.3.3",

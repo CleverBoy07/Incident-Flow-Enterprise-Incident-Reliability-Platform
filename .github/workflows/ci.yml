@@ -56,7 +56,7 @@ jobs:
       - run: pnpm -r build
       - name: Apply every migration to an empty database and assert zero drift
         run: |
-          for s in auth incident notification analytics audit file ai; do
+          for s in auth incident notification analytics audit file ai billing; do
             schema=$s; [ "$s" = file ] && schema=files
             url="postgresql://t:t@localhost:5432/it?schema=${schema}"
             DATABASE_URL="$url" apps/auth-service/node_modules/.bin/prisma migrate deploy --schema "apps/${s}-service/prisma/schema.prisma"
@@ -66,6 +66,7 @@ jobs:
         env:
           INTEGRATION_INCIDENT_DATABASE_URL: postgresql://t:t@localhost:5432/it?schema=incident
           INTEGRATION_AI_DATABASE_URL: postgresql://t:t@localhost:5432/it?schema=ai
+          INTEGRATION_BILLING_DATABASE_URL: postgresql://t:t@localhost:5432/it?schema=billing
           INTEGRATION_RABBITMQ: localhost:5672:t:t
         run: pnpm test:integration
 

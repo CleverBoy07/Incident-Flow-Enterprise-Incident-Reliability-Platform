@@ -16,6 +16,7 @@ scrape_configs:
           - analytics-service:4004
           - audit-service:4005
           - file-service:4006
+          - billing-service:4007
           - worker-service:4010
           - ai-service:4011
   - job_name: prometheus

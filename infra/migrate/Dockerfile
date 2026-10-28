@@ -10,6 +10,7 @@ COPY apps/analytics-service/prisma analytics/prisma
 COPY apps/audit-service/prisma audit/prisma
 COPY apps/file-service/prisma file/prisma
 COPY apps/ai-service/prisma ai/prisma
+COPY apps/billing-service/prisma billing/prisma
 COPY infra/migrate/migrate.sh /usr/local/bin/migrate.sh
 RUN chmod +x /usr/local/bin/migrate.sh
 USER node

@@ -20,7 +20,7 @@ wait_for "$PG" docker exec "$PG" pg_isready -U t -d it
 wait_for "$MQ" docker exec "$MQ" rabbitmq-diagnostics -q check_port_connectivity
 
 PRISMA=apps/auth-service/node_modules/.bin/prisma
-for s in auth incident notification analytics audit file ai; do
+for s in auth incident notification analytics audit file ai billing; do
   schema=$s; [ "$s" = file ] && schema=files
   url="postgresql://t:t@127.0.0.1:${PG_PORT}/it?schema=${schema}"
   DATABASE_URL="$url" $PRISMA migrate deploy --schema "apps/${s}-service/prisma/schema.prisma" >/dev/null
@@ -30,6 +30,7 @@ done
 
 INTEGRATION_INCIDENT_DATABASE_URL="postgresql://t:t@127.0.0.1:${PG_PORT}/it?schema=incident" \
 INTEGRATION_AI_DATABASE_URL="postgresql://t:t@127.0.0.1:${PG_PORT}/it?schema=ai" \
+INTEGRATION_BILLING_DATABASE_URL="postgresql://t:t@127.0.0.1:${PG_PORT}/it?schema=billing" \
 INTEGRATION_RABBITMQ="127.0.0.1:${MQ_PORT}:t:t" \
 INTEGRATION_RABBITMQ_CONTAINER="$MQ" \
   pnpm test:integration
