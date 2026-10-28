@@ -179,7 +179,11 @@ export class OutboxRelay {
       `UPDATE ${this.table} SET "lockedUntil" = now() + ($1::int * interval '1 millisecond'), "lockedBy" = $2, attempts = attempts + 1
        WHERE id IN (
          SELECT id FROM ${this.table}
-         WHERE "publishedAt" IS NULL AND "deadAt" IS NULL AND "availableAt" <= now()
+         WHERE "publishedAt" IS NULL AND "deadAt" IS NULL
+           -- availableAt is only a retry-backoff gate (always written with the
+           -- DB clock). New rows carry the inserting app's clock, which may be
+           -- ahead of the DB's, so never-attempted rows are always eligible.
+           AND (attempts = 0 OR "availableAt" <= now())
            AND ("lockedUntil" IS NULL OR "lockedUntil" < now())
          ORDER BY "createdAt"
          LIMIT $3

@@ -21,3 +21,4 @@ export * from './health/health-check';
 export * from './observability/metrics';
 export * from './messaging/outbox';
 export * from './security/timing-safe';
+export * from './billing/entitlement-client';

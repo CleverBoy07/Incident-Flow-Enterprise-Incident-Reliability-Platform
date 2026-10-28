@@ -52,6 +52,12 @@ export const metrics = {
     labelNames: ['service'] as const,
     registers: [registry],
   }),
+  entitlementChecks: new Counter({
+    name: 'incidentflow_entitlement_checks_total',
+    help: 'Billing entitlement checks by outcome (active, inactive, fail_open)',
+    labelNames: ['outcome'] as const,
+    registers: [registry],
+  }),
   outboxDispatched: new Counter({
     name: 'incidentflow_outbox_dispatch_total',
     help: 'Outbox dispatch attempts by outcome (published, failed, dead)',

@@ -30,6 +30,8 @@ test('claim uses SKIP LOCKED with a lease, and rows are marked published only af
   assert.equal(await relay.runOnce(), 2);
   assert.match(db.statements[0], /FOR UPDATE SKIP LOCKED/);
   assert.match(db.statements[0], /"lockedUntil" < now\(\)/);
+  // New rows must not depend on the app clock matching the DB clock.
+  assert.match(db.statements[0], /attempts = 0 OR "availableAt" <= now\(\)/);
   assert.deepEqual(published, ['e-1', 'e-2']);
   const marks = db.statements.filter((s) => typeof s === 'object' && /"publishedAt" = now\(\)/.test(s.sql));
   assert.equal(marks.length, 2);

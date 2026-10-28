@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -w -p tsconfig.json",
     "lint": "echo \"lint configured\"",
-    "test": "tsc -p tsconfig.json && node --test test/event-bus.spec.js test/outbox.spec.js"
+    "test": "tsc -p tsconfig.json && node --test test/event-bus.spec.js test/outbox.spec.js test/entitlement-client.spec.js"
   },
   "dependencies": {
     "amqplib": "^0.10.4",
