@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutGrid, Siren, ShieldCheck, ScrollText, BellRing, FolderOpen, Users } from 'lucide-react';
+import { LayoutGrid, Siren, ShieldCheck, ScrollText, BellRing, FolderOpen, Users, CreditCard, Building2 } from 'lucide-react';
 import { useAuth, isOpsRole } from '../../lib/auth';
 import { Wordmark } from '../brand/Logo';
 
@@ -41,6 +41,18 @@ export default function Sidebar() {
           </NavLink>
           <NavLink to="/admin/files" className={linkClass}>
             <FolderOpen /> Files
+          </NavLink>
+          <NavLink to="/admin/billing" className={linkClass}>
+            <CreditCard /> Billing
+          </NavLink>
+        </>
+      ) : null}
+
+      {user?.platform ? (
+        <>
+          <div className="nav-group-label">IncidentFlow</div>
+          <NavLink to="/platform" className={linkClass}>
+            <Building2 /> Platform
           </NavLink>
         </>
       ) : null}

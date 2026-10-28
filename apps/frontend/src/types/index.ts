@@ -19,6 +19,8 @@ export type AuthUser = {
   role: Role;
   organizationId: string;
   organization?: { id: string; name: string; slug: string };
+  /** Platform operator (the company running IncidentFlow). */
+  platform?: boolean;
 };
 
 export type AuthTokens = {
@@ -179,3 +181,48 @@ export type Paginated<T> = {
   page?: number;
   limit?: number;
 };
+
+export type BillingProvider = 'RAZORPAY' | 'STRIPE';
+export type SubscriptionStatus = 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'CANCELLED' | 'EXPIRED';
+
+export type Entitlement = {
+  active: boolean;
+  status: SubscriptionStatus;
+  reason: 'trial' | 'subscribed' | 'grace' | 'cancelled_until_period_end' | 'trial_ended' | 'payment_failed' | 'subscription_ended';
+  accessUntil: string | null;
+  trialDaysLeft: number | null;
+};
+
+export type PriceOption = {
+  provider: BillingProvider;
+  currency: 'INR' | 'USD';
+  amountMinor: number;
+  available: boolean;
+  methods: string;
+};
+
+export type PublicPricing = {
+  name: string;
+  interval: 'month';
+  trialDays: number;
+  features: string[];
+  priceOptions: PriceOption[];
+};
+
+export type BillingSummary = {
+  plan: PublicPricing;
+  account: {
+    status: SubscriptionStatus;
+    trialEndsAt: string;
+    provider: BillingProvider | null;
+    currency: string | null;
+    currentPeriodEnd: string | null;
+    cancelAtPeriodEnd: boolean;
+    graceUntil: string | null;
+    hasSubscription: boolean;
+  };
+  entitlement: Entitlement;
+  payments: Array<{ id: string; provider: BillingProvider; amountMinor: number; currency: string; status: 'SUCCEEDED' | 'FAILED'; paidAt: string; invoiceUrl: string | null }>;
+};
+
+export type Invitation = { id: string; email: string; role: Role; expiresAt: string; createdAt: string };

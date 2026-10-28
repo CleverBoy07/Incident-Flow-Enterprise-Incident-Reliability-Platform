@@ -5,9 +5,9 @@ import Topbar from '../../components/layout/Topbar';
 import EmptyState from '../../components/ui/EmptyState';
 import Spinner from '../../components/ui/Spinner';
 import Pagination from '../../components/ui/Pagination';
-import { api, errorMessage } from '../../lib/api';
+import { accountApi, api, errorMessage } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import type { AdminUser, Role } from '../../types';
+import type { AdminUser, Invitation, Role } from '../../types';
 
 const ROLES: Role[] = ['OWNER', 'ADMIN', 'RESPONDER', 'VIEWER'];
 
@@ -22,16 +22,38 @@ export default function UsersPage() {
   const [error, setError] = useState('');
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [mode, setMode] = useState<'invite' | 'password'>('invite');
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [inviteLink, setInviteLink] = useState<{ url: string; emailSent: boolean } | null>(null);
   const [draft, setDraft] = useState({ fullName: '', email: '', role: 'RESPONDER' as Role, initialPassword: '' });
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const assignableRoles = me?.role === 'OWNER' ? ROLES : ROLES.filter((r) => r !== 'OWNER');
+
+  const loadInvitations = useCallback(async () => {
+    try {
+      setInvitations(await accountApi.invitations());
+    } catch {
+      /* non-critical */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadInvitations();
+  }, [loadInvitations]);
 
   const createUser = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setFormError('');
     try {
+      if (mode === 'invite') {
+        const result = await accountApi.invite(draft.email, draft.role);
+        setInviteLink({ url: result.inviteUrl, emailSent: result.emailSent });
+        setDraft({ fullName: '', email: '', role: 'RESPONDER', initialPassword: '' });
+        await loadInvitations();
+        return;
+      }
       await api.post('/auth/users', draft);
       setAdding(false);
       setDraft({ fullName: '', email: '', role: 'RESPONDER', initialPassword: '' });
@@ -100,18 +122,37 @@ export default function UsersPage() {
         }
       />
       {adding ? (
-        <Modal title="Add a teammate" onClose={() => setAdding(false)}>
+        <Modal title="Add a teammate" onClose={() => { setAdding(false); setInviteLink(null); }}>
+          {inviteLink ? (
+            <div>
+              <div className="info-banner" role="status">
+                {inviteLink.emailSent ? 'Invitation emailed. You can also share this link:' : 'Email is not configured, so share this invitation link with them directly:'}
+              </div>
+              <input className="input" readOnly value={inviteLink.url} onFocus={(e) => e.currentTarget.select()} aria-label="Invitation link" />
+              <p className="field-hint">The link works once and expires in 7 days.</p>
+              <div className="form-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => void navigator.clipboard?.writeText(inviteLink.url)}>Copy link</button>
+                <button type="button" className="btn btn-primary" onClick={() => { setInviteLink(null); setAdding(false); }}>Done</button>
+              </div>
+            </div>
+          ) : (
           <form onSubmit={createUser}>
+            <div className="tabs" role="tablist" style={{ marginBottom: 14 }}>
+              <button type="button" role="tab" aria-selected={mode === 'invite'} className={`tab ${mode === 'invite' ? 'active' : ''}`} onClick={() => setMode('invite')}>Invite by email</button>
+              <button type="button" role="tab" aria-selected={mode === 'password'} className={`tab ${mode === 'password' ? 'active' : ''}`} onClick={() => setMode('password')}>Set a password</button>
+            </div>
             <div>
               {formError ? (
                 <div className="error-banner" role="alert">
                   {formError}
                 </div>
               ) : null}
+              {mode === 'password' ? (
               <div className="field">
                 <label className="field-label" htmlFor="nu-name">Full name</label>
                 <input id="nu-name" className="input" value={draft.fullName} maxLength={120} required onChange={(e) => setDraft({ ...draft, fullName: e.target.value })} />
               </div>
+              ) : null}
               <div className="field">
                 <label className="field-label" htmlFor="nu-email">Email</label>
                 <input id="nu-email" className="input" type="email" value={draft.email} required onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
@@ -124,17 +165,20 @@ export default function UsersPage() {
                   ))}
                 </select>
               </div>
+              {mode === 'password' ? (
               <div className="field">
                 <label className="field-label" htmlFor="nu-pass">Initial password</label>
                 <input id="nu-pass" className="input" type="password" autoComplete="new-password" minLength={10} maxLength={128} required value={draft.initialPassword} onChange={(e) => setDraft({ ...draft, initialPassword: e.target.value })} aria-describedby="nu-pass-hint" />
                 <p id="nu-pass-hint" className="field-hint">Share it with them securely. At least 10 characters with upper/lowercase and a number.</p>
               </div>
+              ) : null}
             </div>
             <div className="form-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setAdding(false)}>Cancel</button>
-              <button className="btn btn-primary" disabled={saving}>{saving ? 'Adding…' : 'Add user'}</button>
+              <button className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : mode === 'invite' ? 'Send invitation' : 'Add user'}</button>
             </div>
           </form>
+          )}
         </Modal>
       ) : null}
       <div className="page">
@@ -153,6 +197,23 @@ export default function UsersPage() {
         </div>
 
         {error ? <div className="error-banner">{error}</div> : null}
+
+        {invitations.length > 0 ? (
+          <section className="card card-pad" style={{ marginBottom: 16 }} aria-label="Pending invitations">
+            <h2 className="section-title" style={{ fontSize: 14 }}>Pending invitations</h2>
+            <ul className="file-list">
+              {invitations.map((inv) => (
+                <li key={inv.id} className="file-row">
+                  <div>
+                    <div className="file-name">{inv.email}</div>
+                    <div className="metric-hint">{inv.role} · expires {new Date(inv.expiresAt).toLocaleDateString()}</div>
+                  </div>
+                  <button className="btn btn-ghost btn-sm" onClick={async () => { await accountApi.revokeInvitation(inv.id); await loadInvitations(); }}>Revoke</button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <div className="table-wrap">
           {loading ? (

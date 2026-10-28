@@ -1,8 +1,11 @@
+import { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { Activity, BrainCircuit, Github, Instagram, Linkedin, Mail, Radio, ShieldCheck, Workflow } from 'lucide-react';
+import { Activity, BrainCircuit, CheckCircle2, Github, Instagram, Linkedin, Mail, Radio, ShieldCheck, Workflow } from 'lucide-react';
 import { Wordmark } from '../../components/brand/Logo';
 import { useAuth } from '../../lib/auth';
 import { AUTHOR } from '../../lib/contact';
+import { billingApi, formatMoney } from '../../lib/api';
+import type { PublicPricing } from '../../types';
 
 const FEATURES = [
   {
@@ -36,6 +39,10 @@ const ICONS: Record<string, typeof Github> = { GitHub: Github, LinkedIn: Linkedi
 
 export default function LandingPage() {
   const { user, loading } = useAuth();
+  const [pricing, setPricing] = useState<PublicPricing | null>(null);
+  useEffect(() => {
+    billingApi.pricing().then(setPricing).catch(() => undefined);
+  }, []);
   if (!loading && user) return <Navigate to="/dashboard" replace />;
 
   return (
@@ -46,6 +53,7 @@ export default function LandingPage() {
         </Link>
         <nav className="landing-nav-links" aria-label="Primary">
           <a href="#features">Features</a>
+          <a href="#pricing">Pricing</a>
           <a href="#architecture">Architecture</a>
           <a href="#contact">Contact</a>
           <Link to="/login" className="btn btn-primary btn-sm">
@@ -91,6 +99,40 @@ export default function LandingPage() {
             ))}
           </div>
         </section>
+
+        {pricing ? (
+          <section id="pricing" className="landing-section" aria-labelledby="pricing-title">
+            <h2 id="pricing-title" className="landing-h2">
+              Simple pricing
+            </h2>
+            <p className="hero-sub" style={{ textAlign: 'center', marginBottom: 24 }}>
+              Start with a {pricing.trialDays}-day free trial — no card required. Then one plan with everything included, billed monthly with autopay. Cancel
+              anytime.
+            </p>
+            <div className="price-grid price-grid-center">
+              {pricing.priceOptions.map((option) => (
+                <article className="price-card" key={option.provider}>
+                  <div className="metric-label">{pricing.name}</div>
+                  <div className="price-amount">
+                    {formatMoney(option.amountMinor, option.currency)}
+                    <span>/month per organization</span>
+                  </div>
+                  <div className="metric-hint">{option.currency === 'INR' ? 'India · UPI Autopay, cards, net banking' : 'International · cards, Apple Pay, Google Pay'}</div>
+                  <ul className="feature-list">
+                    {pricing.features.map((f) => (
+                      <li key={f}>
+                        <CheckCircle2 size={15} aria-hidden="true" /> {f}
+                      </li>
+                    ))}
+                  </ul>
+                  <Link to="/login?mode=register" className="btn btn-primary">
+                    Start free trial
+                  </Link>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         <section id="architecture" className="landing-section" aria-labelledby="arch-title">
           <h2 id="arch-title" className="landing-h2">
@@ -139,7 +181,12 @@ export default function LandingPage() {
         <span>
           © {new Date().getFullYear()} IncidentFlow by {AUTHOR.name}
         </span>
-        <span className="metric-hint">React · NestJS · PostgreSQL · RabbitMQ · Redis · MinIO · Nginx · Prometheus</span>
+        <nav className="footer-links" aria-label="Legal">
+          <Link to="/terms">Terms</Link>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/refunds">Refunds & cancellation</Link>
+          <a href={`mailto:${AUTHOR.email}`}>Contact</a>
+        </nav>
       </footer>
     </div>
   );

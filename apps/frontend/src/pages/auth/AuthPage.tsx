@@ -108,6 +108,11 @@ export default function AuthPage() {
               aria-describedby={mode === 'register' ? 'password-hint' : undefined}
               required
             />
+            {mode === 'login' ? (
+              <p className="field-hint">
+                <Link to="/forgot-password">Forgot password?</Link>
+              </p>
+            ) : null}
             {mode === 'register' ? (
               <p id="password-hint" className="field-hint">
                 At least 10 characters with upper- and lowercase letters and a number.
@@ -162,6 +167,12 @@ export default function AuthPage() {
           </button>
         </form>
 
+        {mode === 'register' ? (
+          <p className="field-hint" style={{ marginTop: 12 }}>
+            By creating a workspace you agree to the <Link to="/terms">Terms</Link> and <Link to="/privacy">Privacy Policy</Link>. Includes a free trial — no card
+            required.
+          </p>
+        ) : null}
         <div className="auth-switch">
           {mode === 'login' ? (
             <>

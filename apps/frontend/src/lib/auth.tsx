@@ -15,6 +15,7 @@ type AuthContextValue = {
     organizationSlug: string;
   }) => Promise<void>;
   logout: () => Promise<void>;
+  adoptSession: (data: { user: AuthUser; tokens: { accessToken: string; refreshToken: string } }) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -42,8 +43,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const restore = async () => {
       if (!getStoredToken() && !(await refreshAccessToken())) return;
       const res = await api.get('/auth/me');
-      const me = res.data as { id: string; email: string; fullName: string; role: AuthUser['role']; organization: { id: string; name: string; slug: string } };
-      setUser({ id: me.id, email: me.email, fullName: me.fullName, role: me.role, organizationId: me.organization.id, organization: me.organization });
+      const me = res.data as { id: string; email: string; fullName: string; role: AuthUser['role']; platform?: boolean; organization: { id: string; name: string; slug: string } };
+      setUser({ id: me.id, email: me.email, fullName: me.fullName, role: me.role, platform: me.platform, organizationId: me.organization.id, organization: me.organization });
     };
     restore()
       .catch(() => setTokens(null))
@@ -72,7 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const value = useMemo(() => ({ user, loading, login, register, logout }), [user, loading, logout]);
+  /** Signs in with tokens obtained elsewhere (invitation acceptance). */
+  const adoptSession = (data: AuthResponse) => establish(data);
+
+  const value = useMemo(() => ({ user, loading, login, register, logout, adoptSession }), [user, loading, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -1,5 +1,5 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
-import type { AiInvestigation } from '../types';
+import type { AiInvestigation, BillingSummary, Entitlement, Invitation, PublicPricing } from '../types';
 
 const env = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env;
 
@@ -94,7 +94,7 @@ api.interceptors.response.use(
   (res) => res,
   async (error: AxiosError) => {
     const config = error.config as RetriableConfig | undefined;
-    const isAuthCall = config?.url?.startsWith('/auth/login') || config?.url?.startsWith('/auth/refresh') || config?.url?.startsWith('/auth/register');
+    const isAuthCall = ['/auth/login', '/auth/refresh', '/auth/register', '/auth/password/', '/auth/invitations/accept', '/auth/invitations/lookup'].some((p) => config?.url?.startsWith(p));
     if (error.response?.status === 401 && config && !config._retried && !isAuthCall) {
       config._retried = true;
       const token = await refreshAccessToken();
@@ -157,3 +157,29 @@ export const filesApi = {
       message?: string;
     }
 };
+
+
+export const billingApi = {
+  pricing: async () => (await api.get<PublicPricing>('/billing/pricing')).data,
+  entitlement: async () => (await api.get<Entitlement>('/billing/entitlement')).data,
+  summary: async () => (await api.get<BillingSummary>('/billing/subscription')).data,
+  checkout: async (provider: 'RAZORPAY' | 'STRIPE') => (await api.post<{ url: string }>('/billing/checkout', { provider })).data,
+  cancel: async () => (await api.post<{ cancelAtPeriodEnd: boolean; accessUntil: string | null }>('/billing/cancel')).data,
+  manage: async () => (await api.post<{ url: string | null }>('/billing/manage')).data
+};
+
+export const accountApi = {
+  invite: async (email: string, role: string) =>
+    (await api.post<{ id: string; inviteUrl: string; emailSent: boolean; expiresAt: string }>('/auth/invitations', { email, role })).data,
+  invitations: async () => (await api.get<Invitation[]>('/auth/invitations')).data,
+  revokeInvitation: async (id: string) => api.delete(`/auth/invitations/${encodeURIComponent(id)}`),
+  lookupInvitation: async (token: string) =>
+    (await api.get<{ email: string; role: string; organizationName: string }>('/auth/invitations/lookup', { params: { token } })).data,
+  acceptInvitation: async (token: string, fullName: string, password: string) => (await api.post('/auth/invitations/accept', { token, fullName, password })).data,
+  forgotPassword: async (email: string) => api.post('/auth/password/forgot', { email }),
+  resetPassword: async (token: string, password: string) => api.post('/auth/password/reset', { token, password })
+};
+
+/** Formats minor units (paise/cents) for display. */
+export const formatMoney = (amountMinor: number, currency: string) =>
+  new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency, maximumFractionDigits: amountMinor % 100 === 0 ? 0 : 2 }).format(amountMinor / 100);
