@@ -1,28 +1,32 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { AnalyticsService } from './analytics.service';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { AuthUser } from '../auth/auth-user.interface';
 
 @Controller('analytics')
+@UseGuards(JwtAuthGuard)
 export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService) {}
 
   @Get('overview')
-  overview(@Query('organizationId') organizationId: string) {
-    return this.analytics.overview(organizationId);
+  overview(@CurrentUser() user: AuthUser) {
+    return this.analytics.overview(user.orgId);
   }
 
   @Get('incidents')
   incidents(
-    @Query('organizationId') organizationId: string,
+    @CurrentUser() user: AuthUser,
     @Query('limit') limit?: string
   ) {
-    return this.analytics.listIncidents(organizationId, Number(limit ?? 50));
+    return this.analytics.listIncidents(user.orgId, Number(limit ?? 50));
   }
 
   @Get('daily')
   daily(
-    @Query('organizationId') organizationId: string,
+    @CurrentUser() user: AuthUser,
     @Query('days') days?: string
   ) {
-    return this.analytics.daily(organizationId, Number(days ?? 14));
+    return this.analytics.daily(user.orgId, Number(days ?? 14));
   }
 }

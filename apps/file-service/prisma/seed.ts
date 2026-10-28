@@ -1,4 +1,4 @@
-import { PrismaClient, FileStatus } from '@prisma/client';
+import { PrismaClient, FileStatus } from '../generated/prisma';
 
 const prisma = new PrismaClient();
 

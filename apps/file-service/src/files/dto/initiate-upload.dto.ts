@@ -1,13 +1,15 @@
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class InitiateUploadDto {
+  /** Ignored: tenant and uploader always come from the caller's JWT. */
   @IsString()
-  @MinLength(3)
-  organizationId!: string;
+  @IsOptional()
+  organizationId?: string;
 
+  /** Ignored: tenant and uploader always come from the caller's JWT. */
   @IsString()
-  @MinLength(3)
-  uploadedByUserId!: string;
+  @IsOptional()
+  uploadedByUserId?: string;
 
   @IsString()
   @MinLength(1)

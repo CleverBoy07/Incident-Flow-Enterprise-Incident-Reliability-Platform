@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "nest start --watch",
     "build": "nest build",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "test": "pnpm build && node --test test/reliability.spec.js"
   },
   "dependencies": {
     "@incident/contracts": "workspace:*",

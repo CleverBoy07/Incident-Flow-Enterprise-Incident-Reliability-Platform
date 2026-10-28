@@ -4,13 +4,17 @@ export class CompleteUploadDto {
   @IsString()
   fileId!: string;
 
+  /** Advisory only; the stored value comes from the object store. */
   @IsString()
-  etag!: string;
+  @IsOptional()
+  etag?: string;
 
+  /** Advisory only; the stored value comes from the object store. */
   @IsInt()
   @Min(1)
   @Max(1024 * 1024 * 50)
-  sizeBytes!: number;
+  @IsOptional()
+  sizeBytes?: number;
 
   @IsString()
   @IsOptional()

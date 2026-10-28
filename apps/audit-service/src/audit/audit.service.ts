@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 
 type IncidentCreatedPayload = {

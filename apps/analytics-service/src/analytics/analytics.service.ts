@@ -3,7 +3,7 @@ import {
   IncidentSeverity,
   IncidentStatus,
   Prisma
-} from '@prisma/client';
+} from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 
 type IncidentCreatedPayload = {
