@@ -4,10 +4,13 @@ import { NestFactory } from '@nestjs/core';
 import { json } from 'express';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
-import { correlationIdMiddleware } from '@incident/shared';
+import { correlationIdMiddleware, installMetrics } from '@incident/shared';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
+  // Prometheus scrape endpoint + request metrics (internal port only).
+  installMetrics(app.getHttpAdapter().getInstance(), 'incident-service');
 
   app.use(json({ limit: '2mb' }));
   app.use(correlationIdMiddleware);
@@ -21,7 +24,8 @@ async function bootstrap() {
   );
   app.useGlobalFilters(new GlobalExceptionFilter());
 
-  app.enableCors();
+  // Browsers reach services only through the same-origin Nginx edge.
+  app.enableCors({ origin: (process.env.CORS_ORIGIN ?? 'http://localhost').split(','), credentials: false });
 
   const port = Number(process.env.INCIDENT_SERVICE_PORT ?? 4002);
   await app.listen(port);

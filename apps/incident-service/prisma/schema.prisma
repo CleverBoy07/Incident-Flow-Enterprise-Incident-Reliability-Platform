@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/prisma"
 }
 
 datasource db {
@@ -126,4 +127,27 @@ model IncidentActivity {
   incident     Incident @relation(fields: [incidentId], references: [id])
 
   @@index([incidentId, createdAt])
+}
+
+/// Transactional outbox. Rows are inserted in the same transaction as the
+/// business change and published by OutboxRelay; `id` is the event id.
+model OutboxEvent {
+  id             String    @id
+  aggregateType  String
+  aggregateId    String
+  organizationId String
+  type           String
+  payload        Json
+  occurredAt     DateTime
+  createdAt      DateTime  @default(now())
+  availableAt    DateTime  @default(now())
+  attempts       Int       @default(0)
+  lockedUntil    DateTime?
+  lockedBy       String?
+  publishedAt    DateTime?
+  deadAt         DateTime?
+  lastError      String?
+
+  @@index([publishedAt, deadAt, availableAt, createdAt])
+  @@index([aggregateId, createdAt])
 }

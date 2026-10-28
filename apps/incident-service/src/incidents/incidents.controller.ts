@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import { CreateIncidentDto } from './dto/create-incident.dto';
 import { UpdateIncidentStatusDto } from './dto/update-incident-status.dto';
 import { AddCommentDto } from './dto/add-comment.dto';
 import { ListIncidentsDto } from './dto/list-incidents.dto';
+import { AssignRespondersDto } from './dto/assign-responders.dto';
 import { AuthUser } from '../common/interfaces/auth-user.interface';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Role } from '../common/enums/role.enum';
@@ -56,6 +58,16 @@ export class IncidentsController {
     return this.incidentsService.updateIncidentStatus(user, incidentId, dto);
   }
 
+  @Put(':incidentId/responders')
+  @Roles(Role.OWNER, Role.ADMIN, Role.RESPONDER)
+  assignResponders(
+    @CurrentUser() user: AuthUser,
+    @Param('incidentId') incidentId: string,
+    @Body() dto: AssignRespondersDto,
+  ) {
+    return this.incidentsService.assignResponders(user, incidentId, dto);
+  }
+
   @Post(':incidentId/comments')
   @Roles(Role.OWNER, Role.ADMIN, Role.RESPONDER, Role.VIEWER)
   addComment(
@@ -70,4 +82,11 @@ export class IncidentsController {
   activity(@CurrentUser() user: AuthUser, @Param('incidentId') incidentId: string) {
     return this.incidentsService.activity(user, incidentId);
   }
+
+  @Get(':incidentId/comments')
+  @Roles(Role.OWNER, Role.ADMIN, Role.RESPONDER, Role.VIEWER)
+  listComments(@CurrentUser() user: AuthUser, @Param('incidentId') incidentId: string) {
+    return this.incidentsService.listComments(user, incidentId);
+  }
+
 }

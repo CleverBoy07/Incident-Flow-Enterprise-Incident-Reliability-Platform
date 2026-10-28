@@ -1,4 +1,4 @@
-import { IncidentSeverity, IncidentStatus } from '@prisma/client';
+import { IncidentSeverity, IncidentStatus } from '../../../generated/prisma';
 import { IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 

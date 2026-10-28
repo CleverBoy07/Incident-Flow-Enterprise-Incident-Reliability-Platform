@@ -1,4 +1,4 @@
-import { IncidentStatus } from '@prisma/client';
+import { IncidentStatus } from '../../../generated/prisma';
 import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class UpdateIncidentStatusDto {

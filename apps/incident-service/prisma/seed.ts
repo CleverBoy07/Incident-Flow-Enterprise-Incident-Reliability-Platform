@@ -1,4 +1,4 @@
-import { PrismaClient, IncidentSeverity, IncidentStatus } from '@prisma/client';
+import { PrismaClient, IncidentSeverity, IncidentStatus } from '../generated/prisma';
 
 const prisma = new PrismaClient();
 
