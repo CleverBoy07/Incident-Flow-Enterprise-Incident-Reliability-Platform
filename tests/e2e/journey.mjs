@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 
 const require = createRequire(new URL('../../apps/frontend/package.json', import.meta.url));
 const { io } = require('socket.io-client');
@@ -25,10 +25,13 @@ const step = async (name, fn) => {
   }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function call(method, path, { token, body, headers = {}, raw = false } = {}) {
+async function call(method, path, { token, body, headers = {}, raw = false, rawBody } = {}) {
   const init = { method, headers: { ...headers } };
   if (token) init.headers.authorization = `Bearer ${token}`;
-  if (body instanceof FormData) init.body = body;
+  if (rawBody !== undefined) {
+    init.headers['content-type'] = 'application/json';
+    init.body = rawBody;
+  } else if (body instanceof FormData) init.body = body;
   else if (body !== undefined) {
     init.headers['content-type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -242,6 +245,153 @@ await step('SECURITY: internal service routes and /metrics are not reachable thr
     const r = await call('GET', p, { raw: true });
     assert.equal(r.status, 404, p);
   }
+});
+
+
+// ---------------------------------------------------------------- billing, platform, invitations
+const RZP_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET;
+const STRIPE_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
+const OPERATOR = process.env.PLATFORM_OPERATOR_EMAIL;
+const rzpWebhook = async (event, orgId, extra = {}, eventId = randomUUID()) => {
+  const body = JSON.stringify({
+    event, created_at: Math.floor(Date.now() / 1000),
+    payload: {
+      subscription: { entity: { id: `sub_${run}`, status: 'active', current_end: Math.floor(Date.now() / 1000) + 30 * 86400, customer_id: `cust_${run}`, notes: { organizationId: orgId } } },
+      ...extra,
+    },
+  });
+  const signature = createHmac('sha256', RZP_SECRET).update(body).digest('hex');
+  return call('POST', '/billing/webhooks/razorpay', { body: JSON.parse(body), headers: { 'x-razorpay-signature': signature, 'x-razorpay-event-id': eventId }, rawBody: body });
+};
+
+await step('billing: public pricing lists INR (Razorpay) and USD (Stripe); unconfigured providers are marked unavailable', async () => {
+  const r = await call('GET', '/billing/pricing');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.priceOptions.map((o) => [o.provider, o.currency]), [['RAZORPAY', 'INR'], ['STRIPE', 'USD']]);
+  assert.ok(r.body.trialDays > 0);
+});
+
+await step('billing: a new organization is on a free trial; only owners/admins see billing', async () => {
+  const r = await call('GET', '/billing/subscription', { token: ctx.a.token });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.entitlement.reason, 'trial');
+  assert.ok(r.body.entitlement.trialDaysLeft >= 13);
+  assert.equal((await call('GET', '/billing/subscription', { token: ctx.responder })).status, 403);
+});
+
+await step('billing: checkout without provider credentials fails truthfully (503), never a fake success', async () => {
+  const r = await call('POST', '/billing/checkout', { token: ctx.a.token, body: { provider: 'RAZORPAY' } });
+  assert.equal(r.status, 503);
+  assert.match(String(r.body.message), /not configured/);
+  assert.equal((await call('POST', '/billing/checkout', { token: ctx.responder, body: { provider: 'STRIPE' } })).status, 403);
+});
+
+await step('billing: unsigned or tampered webhooks are rejected', async () => {
+  const body = { event: 'subscription.charged', payload: { subscription: { entity: { id: 'x', notes: { organizationId: ctx.a.user.organizationId } } } } };
+  assert.equal((await call('POST', '/billing/webhooks/razorpay', { body })).status, 400);
+  assert.equal((await call('POST', '/billing/webhooks/razorpay', { body, headers: { 'x-razorpay-signature': 'f'.repeat(64) } })).status, 400);
+  assert.equal((await call('POST', '/billing/webhooks/stripe', { body: { id: 'evt' }, headers: { 'stripe-signature': 't=1,v1=00' } })).status, 400);
+});
+
+await step('billing: autopay halted (signed webhook) ⇒ new incidents blocked with 402, existing data still readable', async () => {
+  const r = await rzpWebhook('subscription.halted', ctx.a.user.organizationId);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const sub = await call('GET', '/billing/subscription', { token: ctx.a.token });
+  assert.equal(sub.body.entitlement.active, false);
+  // Incident-service caches a positive entitlement for up to 60 s.
+  const blocked = await eventually(async () => {
+    const res = await call('POST', '/incidents', { token: ctx.a.token, body: { title: 'Blocked by billing', description: 'Should be refused while unpaid.', severity: 'SEV3', serviceId: ctx.serviceId }, headers: { 'x-idempotency-key': `e2e-${run}-402-${Date.now()}` } });
+    assert.equal(res.status, 402, `status ${res.status}`);
+    return res;
+  }, 75000);
+  assert.match(String(blocked.body.message), /existing data is still available/i);
+  assert.equal((await call('GET', `/incidents/${ctx.incidentId}`, { token: ctx.a.token })).status, 200);
+  assert.equal((await call('GET', '/incidents', { token: ctx.a.token })).status, 200);
+});
+
+await step('billing: successful autopay charge (signed webhook) reactivates; duplicate delivery is ignored; payment recorded once', async () => {
+  const eventId = randomUUID();
+  const payment = { payment: { entity: { id: `pay_${run}`, amount: 249900, currency: 'INR', status: 'captured', created_at: Math.floor(Date.now() / 1000) } } };
+  assert.equal((await rzpWebhook('subscription.charged', ctx.a.user.organizationId, payment, eventId)).body.outcome, 'PROCESSED');
+  assert.equal((await rzpWebhook('subscription.charged', ctx.a.user.organizationId, payment, eventId)).body.outcome, 'DUPLICATE');
+  const sub = await call('GET', '/billing/subscription', { token: ctx.a.token });
+  assert.equal(sub.body.entitlement.reason, 'subscribed');
+  assert.equal(sub.body.account.provider, 'RAZORPAY');
+  assert.equal(sub.body.payments.length, 1);
+  assert.equal(sub.body.payments[0].amountMinor, 249900);
+  await eventually(async () => {
+    const res = await call('POST', '/incidents', { token: ctx.a.token, body: { title: 'Allowed after payment', description: 'Subscription is active again.', severity: 'SEV4', serviceId: ctx.serviceId }, headers: { 'x-idempotency-key': `e2e-${run}-paid-${Date.now()}` } });
+    assert.equal(res.status, 201, `status ${res.status}`);
+  }, 30000);
+});
+
+await step('billing: Stripe failed invoice (signed, real signature format) moves to PAST_DUE with a grace period', async () => {
+  const body = JSON.stringify({ id: `evt_${run}`, type: 'invoice.payment_failed', created: Math.floor(Date.now() / 1000) + 5,
+    data: { object: { id: `in_${run}`, subscription: `sub_${run}`, amount_due: 2900, currency: 'usd', subscription_details: { metadata: { organizationId: ctx.a.user.organizationId } } } } });
+  const t = Math.floor(Date.now() / 1000);
+  const sig = `t=${t},v1=${createHmac('sha256', STRIPE_SECRET).update(`${t}.${body}`).digest('hex')}`;
+  const r = await call('POST', '/billing/webhooks/stripe', { body: JSON.parse(body), headers: { 'stripe-signature': sig }, rawBody: body });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const sub = await call('GET', '/billing/subscription', { token: ctx.a.token });
+  assert.equal(sub.body.entitlement.reason, 'grace');
+  assert.equal(sub.body.entitlement.active, true);
+});
+
+await step('invitations: owner invites by email; invitee accepts and joins the right organization; link is single-use', async () => {
+  const email = `invitee-${run}@example.test`;
+  const inv = await call('POST', '/auth/invitations', { token: ctx.a.token, body: { email, role: 'RESPONDER' } });
+  assert.equal(inv.status, 201, JSON.stringify(inv.body));
+  assert.equal(inv.body.emailSent, false, 'SMTP not configured → reported truthfully');
+  const token = new URL(inv.body.inviteUrl).searchParams.get('token');
+  const lookup = await call('GET', `/auth/invitations/lookup?token=${token}`);
+  assert.equal(lookup.body.email, email);
+  const accepted = await call('POST', '/auth/invitations/accept', { body: { token, fullName: 'Invitee', password: pw } });
+  assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+  assert.equal(accepted.body.user.organizationId, ctx.a.user.organizationId);
+  assert.equal(accepted.body.user.role, 'RESPONDER');
+  assert.equal((await call('POST', '/auth/invitations/accept', { body: { token, fullName: 'Again', password: pw } })).status, 400);
+});
+
+await step('password reset: request never reveals whether an account exists', async () => {
+  const known = await call('POST', '/auth/password/forgot', { body: { email: `owner-a-${run}@example.test` } });
+  const unknown = await call('POST', '/auth/password/forgot', { body: { email: `ghost-${run}@example.test` } });
+  assert.equal(known.status, 202);
+  assert.deepEqual(known.body, unknown.body);
+  assert.equal((await call('POST', '/auth/password/reset', { body: { token: 'x'.repeat(43), password: pw } })).status, 400);
+});
+
+await step('platform: customers cannot reach the platform panel APIs', async () => {
+  assert.equal((await call('GET', '/auth/platform/organizations', { token: ctx.a.token })).status, 403);
+  assert.equal((await call('GET', '/billing/platform/metrics', { token: ctx.a.token })).status, 403);
+});
+
+await step('platform: operator sees all customers and revenue, extends trials, suspends and reinstates an organization', async () => {
+  assert.ok(OPERATOR, 'PLATFORM_OPERATOR_EMAIL must match PLATFORM_ADMIN_EMAILS on the stack');
+  const reg = await call('POST', '/auth/register', { body: { email: OPERATOR, fullName: 'Platform Operator', password: pw, organizationName: `IncidentFlow HQ ${run}`, organizationSlug: `hq-${run}` } });
+  const op = reg.status === 201 ? reg.body : (await call('POST', '/auth/login', { body: { email: OPERATOR, password: pw } })).body;
+  assert.equal(op.user.platform, true);
+  const opToken = op.tokens.accessToken;
+  const orgs = await call('GET', `/auth/platform/organizations?search=${run}`, { token: opToken });
+  assert.equal(orgs.status, 200);
+  assert.ok(orgs.body.items.some((o) => o.id === ctx.a.user.organizationId && o.owner?.email === `owner-a-${run}@example.test`));
+  const metrics = await call('GET', '/billing/platform/metrics', { token: opToken });
+  assert.ok((metrics.body.accountsByStatus.PAST_DUE ?? 0) >= 1);
+  assert.ok((metrics.body.collectedLast30DaysMinor.INR ?? 0) >= 249900);
+  const hooks = await call('GET', '/billing/platform/webhooks', { token: opToken });
+  assert.ok(hooks.body.some((h) => h.outcome === 'PROCESSED'));
+  const extended = await call('POST', `/billing/platform/accounts/${ctx.b.user.organizationId}/extend-trial`, { token: opToken, body: { days: 7 } });
+  assert.equal(extended.status, 200, JSON.stringify(extended.body));
+  assert.ok(extended.body.entitlement.trialDaysLeft >= 20);
+
+  assert.equal((await call('PATCH', `/auth/platform/organizations/${ctx.b.user.organizationId}/suspension`, { token: opToken, body: { suspended: true, reason: 'e2e' } })).status, 200);
+  const blocked = await call('POST', '/auth/login', { body: { email: `owner-b-${run}@example.test`, password: pw } });
+  assert.equal(blocked.status, 403);
+  assert.equal((await call('PATCH', `/auth/platform/organizations/${ctx.b.user.organizationId}/suspension`, { token: opToken, body: { suspended: false } })).status, 200);
+  assert.equal((await call('POST', '/auth/login', { body: { email: `owner-b-${run}@example.test`, password: pw } })).status, 200);
+});
+
+await step('SECURITY: billing internal entitlement API is not reachable through the edge', async () => {
+  assert.equal((await call('GET', `/billing/internal/entitlements/${ctx.a.user.organizationId}`, { raw: true })).status, 404);
 });
 
 await step('SECURITY: edge rate-limits credential stuffing on /auth/login', async () => {

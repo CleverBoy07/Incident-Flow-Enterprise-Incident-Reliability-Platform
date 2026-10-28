@@ -17,6 +17,9 @@ broker outage, a crashed process, or a duplicate request never silently loses or
 | Auth | Argon2 passwords, short-lived access JWTs, rotating refresh tokens revocable via a per-user token version, owner/admin user management |
 | AI | Bounded tool-calling agent (read-only tools, server-owned tenant context, redaction, step/time/size limits) and hybrid RAG (PostgreSQL full-text + optional embeddings, reciprocal-rank fusion) |
 | Files | Server-proxied uploads with allowlist + magic-byte validation; storage never exposed publicly |
+| Billing & autopay | Free trial → one monthly plan with autopay via **Razorpay** (INR: UPI Autopay, cards, e-mandate) or **Stripe** (USD); signed, idempotent, order-safe webhooks; HTTP 402 on paid actions when inactive while data stays readable |
+| Panels | Customer workspace admin (users, invitations, billing, audit, files) and a separate **Platform** panel for the company: all customers, MRR/revenue, payments, webhook ledger, trial extension, suspension |
+| Accounts | Email invitations, password reset, owner/admin user management |
 | Operations | Prometheus metrics on every service, alert rules, provisioned Grafana dashboard, health checks, fail-safe migration gate, CI |
 
 ## Architecture
@@ -31,7 +34,10 @@ flowchart LR
   Worker[Worker<br/>SLA/escalation/DLQ] --> MQ
   Incident --> Redis[(Redis)]
   Files --> MinIO[(MinIO)]
-  Auth & Incident & Notification & Analytics & Audit & Files & AI --> PG[(PostgreSQL<br/>schema per service)]
+  Billing -->|signed webhooks| Providers[Razorpay / Stripe]
+  Nginx --> Billing
+  Incident & Files & AI -. entitlement .-> Billing
+  Auth & Incident & Notification & Analytics & Audit & Files & AI & Billing --> PG[(PostgreSQL<br/>schema per service)]
   Prometheus -->|/metrics| Auth & Incident & Notification & Analytics & Audit & Files & AI & Worker
 ```
 
@@ -75,6 +81,7 @@ verified results: [docs/testing.md](docs/testing.md).
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Services, data ownership, decisions and alternatives |
 | [docs/reliability.md](docs/reliability.md) | Outbox, retries, DLQs, idempotency, crash recovery |
+| [docs/billing.md](docs/billing.md) | Trial, autopay, webhooks, entitlements, platform panel, **go-live checklist** |
 | [docs/security.md](docs/security.md) | Threat model, controls, fixed vulnerabilities, residual risk |
 | [docs/ai-architecture.md](docs/ai-architecture.md) | Agent, tools, permissions, RAG, evaluation |
 | [docs/api.md](docs/api.md) | HTTP, realtime, and event contracts |

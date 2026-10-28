@@ -75,6 +75,12 @@ The database was created by `db push`. Do not force it. Follow
 [PRISMA_MIGRATION_RUNBOOK.md](PRISMA_MIGRATION_RUNBOOK.md) (authoritative backup → restore to a
 disposable copy → diff → approved baseline).
 
+### 502 Bad Gateway from the edge
+
+Upstream names are re-resolved every 10 s via Docker DNS, so a restarted service is reachable again
+within seconds without restarting Nginx. A persistent 502 means the service is down: check
+`docker compose ps` and its logs.
+
 ### Users report 429 Too Many Requests
 
 Edge limits: auth endpoints 10/min/IP (burst 10), API 50 r/s/IP (burst 100), uploads 30/min/IP.

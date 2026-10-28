@@ -49,7 +49,22 @@ outbox → analytics/audit projections with tenant scoping; validated upload/dow
 rejection; knowledge indexing; truthful AI behaviour with AI disabled; role restrictions for a created
 responder; logout revocation; `/internal` and `/metrics` blocked at the edge; login rate limiting.
 
+## Billing, platform, and account additions (2026-10-29)
+
+| Suite | Result |
+| --- | --- |
+| billing-service unit (entitlements, both providers' signatures/parsing/requests, webhook idempotency/ordering/rollback, roles) | **24 / 24** |
+| shared entitlement client (fail-open, caching) | 4 / 4 (shared total 17) |
+| auth lifecycle (invitations, password reset, suspension, platform claim, paging) | auth total **17 / 17** |
+| 402 enforcement in incident, file, AI | included in their suites |
+| Real PostgreSQL: billing idempotency under 5 concurrent duplicates, stale events, rollback | **4 / 4** |
+| Real PostgreSQL: outbox row stamped by an app clock 10 min ahead of the DB still publishes | **pass** (bug found and fixed: sub-second host/VM clock skew delayed fresh events) |
+| E2E journey (31 steps incl. full autopay lifecycle via signed webhooks, invitations, password reset, platform panel) | **31 / 31** |
+
 ## Not tested (and why)
+
+- **Real Razorpay/Stripe API calls and real payments** — no provider keys; webhooks were exercised with
+  correctly signed payloads in the documented formats.
 
 - **Live LLM / embedding providers** — no credentials were provided. Provider adapters are covered by
   fakes only; real tool-calling compatibility and answer quality are unverified.

@@ -36,6 +36,20 @@ that exist in code, the vulnerabilities found and fixed (with regression tests),
 | Low | Misleading "email verified" OTP flow (verified nothing) | Removed UI and endpoints | — |
 | Defect with security impact | AI incident/git tools received `undefined` dependencies (Nest DI), so the agent never read authorized evidence | `@Injectable()` on abstract bases | `ai-service/test/di-wiring.spec.js` |
 
+## Billing and platform controls (2026-10-29)
+
+- Payment details never touch IncidentFlow (provider-hosted pages); webhook endpoints verify HMAC
+  signatures over raw bytes with constant-time comparison; Stripe signatures older than 5 minutes are
+  rejected (replay protection); unknown organizations are ignored.
+- Billing actions are OWNER-only; billing views OWNER/ADMIN; platform APIs require the `platform` claim,
+  which only `PLATFORM_ADMIN_EMAILS` grants and which is never placed in refresh tokens.
+- Invitation and reset tokens are 256-bit random values stored only as SHA-256 hashes, single-use
+  (enforced with a conditional update inside a transaction), and short-lived (7 days / 1 hour).
+  Password reset responses are identical for known and unknown emails; a reset revokes all sessions.
+- Suspension is checked after password verification (no account-state oracle) and revokes refresh tokens.
+- Entitlement checks fail open by design (availability of incident response over revenue protection);
+  monitored via `incidentflow_entitlement_checks_total{outcome="fail_open"}`.
+
 ## Controls by area
 
 **Authentication.** Argon2id hashing; passwords 10–128 chars with complexity; access JWT 15 min;

@@ -23,6 +23,37 @@ Unknown body fields are rejected (`forbidNonWhitelisted`). Cross-tenant IDs retu
 
 Password policy: 10–128 characters with an uppercase letter, a lowercase letter, and a digit.
 
+Account lifecycle:
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| POST | `/auth/invitations` | OWNER/ADMIN | `{ email, role }` → `{ id, inviteUrl, emailSent, expiresAt }`; only an OWNER may invite an OWNER; link is single-use, 7 days |
+| GET / DELETE | `/auth/invitations`, `/auth/invitations/:id` | OWNER/ADMIN | Pending invitations; revoke |
+| GET | `/auth/invitations/lookup?token=` | — | `{ email, role, organizationName }` |
+| POST | `/auth/invitations/accept` | — | `{ token, fullName, password }` → session |
+| POST | `/auth/password/forgot` | — | `{ email }` → always `202 { accepted: true }` |
+| POST | `/auth/password/reset` | — | `{ token, password }`; signs out all sessions |
+| GET | `/auth/platform/organizations?search&page&limit`, `/auth/platform/stats` | platform operator | All customer organizations |
+| PATCH | `/auth/platform/organizations/:id/suspension` | platform operator | `{ suspended, reason? }` |
+
+## Billing (`billing-service`)
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| GET | `/billing/pricing` | — | Plan, trial length, INR/USD options and availability |
+| GET | `/billing/entitlement` | any | `{ active, status, reason, accessUntil, trialDaysLeft }` |
+| GET | `/billing/subscription` | OWNER/ADMIN | Plan, account state, entitlement, payment history |
+| POST | `/billing/checkout` | OWNER | `{ provider: RAZORPAY\|STRIPE }` → `{ url }` (hosted autopay page); 503 if not configured; 409 if already subscribed |
+| POST | `/billing/cancel` | OWNER | Cancel at period end |
+| POST | `/billing/manage` | OWNER | Stripe customer-portal URL (Razorpay: `null`) |
+| POST | `/billing/webhooks/razorpay`, `/billing/webhooks/stripe` | signature | See [billing.md](billing.md) |
+| GET | `/billing/platform/{accounts,metrics,payments,webhooks}` | platform operator | Revenue and support views |
+| POST | `/billing/platform/accounts/:orgId/extend-trial` | platform operator | `{ days: 1–90 }` |
+
+Paid actions (`POST /incidents`, `POST /files/upload`, `POST /files/initiate-upload`,
+`POST /ai/investigations/.../investigate`, `POST /ai/knowledge/files/:id/index`) return
+**402 Payment Required** when the organization's trial or subscription is not active. Reads never do.
+
 ## Incidents and services (`incident-service`)
 
 | Method | Path | Roles | Notes |

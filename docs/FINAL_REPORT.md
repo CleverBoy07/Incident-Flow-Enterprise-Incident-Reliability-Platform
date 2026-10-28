@@ -172,3 +172,55 @@ baselined (see §10). Recommendations: [deployment.md](deployment.md).
 3. Supply LLM (and optionally embedding) credentials via the secret mechanism and run one bounded
    investigation.
 4. Push to GitHub to run CI; add TLS and a domain if the site should be public.
+
+---
+
+# Addendum (2026-10-29): launch-ready SaaS — billing, autopay, panels, accounts
+
+Requested after the first pass: payments with **autopay** via **both Razorpay and Stripe**, **free trial +
+one paid plan**, separate **customer** and **platform-admin** panels, and the remaining pieces needed to
+launch as a startup.
+
+## Delivered
+
+| Area | What exists now |
+| --- | --- |
+| New `billing-service` (schema `billing`) | Trial on first touch; `BillingAccount`, `Payment`, `WebhookEvent` ledger; additive migration `20261029000000_billing_baseline` |
+| Autopay | Razorpay Subscriptions (INR: UPI Autopay, cards, e-mandate) and Stripe subscription Checkout (USD) via hosted pages; cancel at period end; Stripe customer portal |
+| Webhooks | HMAC verification over raw bytes (Stripe replay window), idempotent ledger, out-of-order protection, transactional rollback |
+| Entitlements | One rule function for TRIALING/ACTIVE/PAST_DUE (7-day grace)/CANCELLED/EXPIRED; shared fail-open client; **402** on paid actions in incident, file, and AI services; reads never blocked |
+| Customer panel | Billing page (status, trial countdown, INR/USD autopay, cancel, manage, payment history), app-wide trial/payment banner, invite-by-email with pending invitations |
+| Platform panel | `/platform`: customers, owners, billing status, MRR estimate, collected revenue, failed payments, trials ending, payments, webhook ledger, extend trial, suspend/reinstate |
+| Accounts | Email invitations (hashed single-use tokens), forgot/reset password (non-enumerating, revokes sessions), organization suspension, `platform` claim from `PLATFORM_ADMIN_EMAILS`; additive migration `20261029000100_platform_invites_password_reset` |
+| Public site | Pricing section, draft Terms / Privacy / Refund & cancellation pages, legal footer, consent line at signup |
+| Infra | Compose service, migrate job (8 schemas), Nginx routes (public signed webhooks, auth-zone rate limits on reset/invite), Prometheus target, CI/integration coverage |
+
+## Bugs found and fixed during this round
+
+1. **Outbox clock skew** — fresh events were not claimable while the app clock ran ahead of the DB clock
+   (Prisma stamps `@default(now())` client-side). Never-attempted rows are now always eligible; regression
+   test stamps a row 10 minutes ahead.
+2. **Platform org listing 400** — the auth service's Nest version rejects absent optional numeric query
+   params with `ParseIntPipe({optional:true})`; parsing made explicit in auth, billing, and AI list
+   endpoints; regression tests added.
+3. **Edge 502s after any service restart** — Nginx resolved upstream hostnames once at startup, so a
+   recreated container (new IP) returned 502 until Nginx was restarted. Upstreams now go through
+   variables re-resolved by Docker DNS; verified by force-recreating billing (IP .15 → .11) and getting
+   200 through the edge without restarting Nginx.
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| `pnpm -r build` | pass |
+| `pnpm -r test` | **152 / 152** (ai 28, billing 25, incident 21, auth 17, shared 17, notification 13, file 9, worker 9, frontend 6, audit 4, analytics 3) |
+| `make integration` | 8 schemas migrate with zero drift; **16 / 16** real-infrastructure tests (incident 7, ai 5, billing 4) |
+| E2E journey on an isolated stack (31 steps: tenancy, lifecycle, events, files, AI, full autopay lifecycle via correctly signed Razorpay/Stripe webhooks, 402 enforcement, invitations, password reset, platform panel, edge protections) | **31 / 31** |
+| Browser | Pricing section, legal pages, Platform overview/customers, Billing page verified visually |
+
+## Still required from you before taking real money
+
+Provider accounts + KYC, plan/price IDs, API keys (test first), webhook endpoints on a public HTTPS
+domain, Stripe customer portal activation, lawyer-reviewed legal pages, tax/GST setup, and SMTP for
+invitation/reset emails. Step-by-step: [billing.md → Going live](billing.md#going-live--what-you-must-do-cannot-be-done-from-code).
+Real provider API calls, hosted checkout, and real payments are **not verified** (no keys were provided).

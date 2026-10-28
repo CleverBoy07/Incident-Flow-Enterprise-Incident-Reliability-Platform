@@ -356,6 +356,78 @@ postmortems. Live LLM quality is **not** verified — no provider credentials we
 
 ---
 
+## 8b. Billing, autopay, and SaaS operations
+
+**Q. How does autopay work, and why didn't you build your own recurring charging?**
+
+Recurring charging requires storing a payment credential and handling mandates (RBI e-mandate rules for
+UPI/cards in India, SCA in Europe), retries, and dunning. Razorpay Subscriptions and Stripe Billing do all
+of that. We create a subscription (Razorpay) or a subscription-mode Checkout session (Stripe) with the
+organization ID in metadata, redirect the customer to the provider's hosted page to authorize recurring
+payment, and from then on the provider charges every month and tells us the outcome by webhook. We never
+touch card or UPI data, which keeps PCI scope minimal ([billing.md](billing.md)).
+
+**Q. Why support two providers, and how did you keep that clean?**
+
+Razorpay is the natural fit for Indian customers (UPI Autopay, INR); Stripe for international USD
+customers. Both implement one `BillingProviderAdapter` interface (create checkout, cancel, manage,
+verify webhook, parse webhook → a provider-neutral `NormalizedEvent`). Everything downstream — state
+machine, idempotency, entitlements — is provider-agnostic, so adding a third provider is one adapter.
+
+**Q. Webhooks can be duplicated, delayed, reordered, or forged. How do you handle each?**
+
+- *Forged:* HMAC-SHA256 over the exact raw bytes (Nest `rawBody`), constant-time compare; Stripe's signed
+  timestamp is checked within 5 minutes to stop replays.
+- *Duplicated:* a `WebhookEvent` ledger with a unique `(provider, eventId)`; the insert is the first
+  statement of the transaction, so a duplicate fails on the constraint and is acknowledged as `DUPLICATE`.
+  Tested with five concurrent deliveries against real PostgreSQL: exactly one is applied.
+- *Reordered:* each status change records the provider's event time in `lastEventAt`; older events can't
+  overwrite newer state (`STALE`) but their payments are still recorded.
+- *Partial failure:* everything is one transaction, so if applying fails the ledger row rolls back, we
+  return 5xx, and the provider's retry processes it again.
+
+**Q. What happens when a customer's card fails?**
+
+The provider retries automatically. We move to `PAST_DUE` with a 7-day grace window measured from the
+*first* failure (repeated failures don't extend it). Access continues during grace; afterwards only *new*
+paid actions return 402 — the customer's data stays readable. A successful retry returns the account to
+`ACTIVE` and clears the grace period.
+
+**Q. Your entitlement check fails open. Isn't that a revenue leak?**
+
+It's a deliberate trade-off. The product is an incident-management tool: if the billing service is down
+in the middle of a customer's production outage, blocking them from declaring an incident would be the
+worst possible failure. So other services cache the answer (60 s positive, 15 s negative) and, if billing
+is unreachable, allow the action and increment `incidentflow_entitlement_checks_total{outcome="fail_open"}`
+for alerting. The worst case is brief free access during a billing outage.
+
+**Q. How do the two admin panels differ?**
+
+The customer's workspace admin is tenant-scoped: OWNER/ADMIN manage their own users, invitations,
+billing, audit log, and files. The Platform panel is for the company: it sees every organization, revenue
+(MRR estimate, collected revenue, failed payments), the payment and webhook ledgers, and can extend trials
+or suspend an organization. Platform access is a JWT claim granted only to emails in
+`PLATFORM_ADMIN_EMAILS` — no API can grant it — and it is recomputed on each token refresh.
+
+**Q. How are invitation and password-reset tokens secured?**
+
+256-bit random tokens, emailed once, stored only as SHA-256 hashes (a database leak doesn't leak usable
+links), short-lived, and single-use via a conditional `updateMany … where acceptedAt is null` inside the
+transaction, so two concurrent accepts can't both win. Password-reset requests return the same response
+whether or not the email exists, and a reset bumps `tokenVersion`, signing out every session.
+
+**Q. A bug you found while building billing?**
+
+An outbox integration test started failing intermittently: a freshly inserted event wasn't claimed. Prisma
+fills `@default(now())` with the *application's* clock, while the relay compared it to the *database's*
+`now()`; Docker's VM clock was a fraction of a second behind the Mac. In production, any app server whose
+clock runs ahead of the DB would delay events the same way. Since `availableAt` only matters for retry
+backoff (always written with the DB clock), never-attempted rows are now always claimable, and a
+regression test inserts a row stamped 10 minutes in the future.
+
+
+---
+
 ## 9. Security
 
 **Q35. Walk me through your SSRF defence for webhooks.**

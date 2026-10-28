@@ -44,13 +44,14 @@ flowchart TB
 
 | Service | Owns (PostgreSQL schema) | Responsibilities |
 | --- | --- | --- |
-| auth | `auth`: Organization, User, Team, OtpChallenge (unused) | Registration (creates a new org), login, refresh rotation, logout/revocation, owner/admin user management |
+| auth | `auth`: Organization (+suspension), User, Invitation, PasswordResetToken, Team, OtpChallenge (unused) | Registration (creates a new org), login, refresh rotation, logout/revocation, invitations, password reset, user management, platform-operator org management |
 | incident | `incident`: Service, Incident, Responder, Comment, Attachment, Activity, **OutboxEvent** | Incident lifecycle state machine, comments, responders, service catalog, realtime fan-out, worker/AI read models |
 | notification | `notification`: Notification, **OutboxEvent** | Queue + deliver email/webhook/in-app with a delivery lease; emits `notification.sent` |
 | analytics | `analytics` | Event-driven incident projections, MTTA/MTTR, daily aggregates |
 | audit | `audit` | Append-only, tenant-scoped audit trail from domain events |
 | file | `files` | Validated uploads, streamed downloads, AI text extraction endpoint |
 | ai | `ai`: Investigation, Hypothesis, Evidence, ToolCall, Recommendation, KnowledgeDocument/Chunk, EventCheckpoint | Bounded investigation agent, knowledge ingestion, hybrid retrieval |
+| billing | `billing`: BillingAccount, Payment, WebhookEvent | Trial, Razorpay/Stripe autopay subscriptions, signed webhooks, entitlements, platform revenue views ([billing.md](billing.md)) |
 | worker | — (stateless; Redis locks) | Escalation and SLA scans, notification retry sweep, DLQ re-drive and poison quarantine |
 
 ## Request path (example: declare an incident)
