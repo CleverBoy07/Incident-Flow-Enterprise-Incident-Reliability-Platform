@@ -2,12 +2,14 @@ import { IsEnum, IsObject, IsOptional, IsString, MaxLength, MinLength } from 'cl
 import { Channel } from '../../common/enums/channel.enum';
 
 export class SendNotificationDto {
+  /** Ignored: the organization always comes from the caller's JWT. */
   @IsString()
-  @MinLength(3)
-  organizationId!: string;
+  @IsOptional()
+  organizationId?: string;
 
   @IsString()
   @MinLength(3)
+  @MaxLength(64)
   recipientUserId!: string;
 
   @IsEnum(Channel)

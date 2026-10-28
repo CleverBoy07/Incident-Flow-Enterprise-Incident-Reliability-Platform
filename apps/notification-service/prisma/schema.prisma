@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/prisma"
 }
 
 datasource db {
@@ -33,6 +34,9 @@ model Notification {
   providerMessageId String?
   errorReason      String?
   retryCount       Int                 @default(0)
+  /// Delivery lease: set while one consumer owns a send attempt so a
+  /// redelivered or swept message cannot send the same notification twice.
+  deliveryLockedUntil DateTime?
   sentAt           DateTime?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
@@ -40,4 +44,26 @@ model Notification {
 
   @@index([organizationId, status, createdAt])
   @@index([recipientUserId, createdAt])
+}
+
+/// Transactional outbox (see incident-service). `id` is the event id.
+model OutboxEvent {
+  id             String    @id
+  aggregateType  String
+  aggregateId    String
+  organizationId String
+  type           String
+  payload        Json
+  occurredAt     DateTime
+  createdAt      DateTime  @default(now())
+  availableAt    DateTime  @default(now())
+  attempts       Int       @default(0)
+  lockedUntil    DateTime?
+  lockedBy       String?
+  publishedAt    DateTime?
+  deadAt         DateTime?
+  lastError      String?
+
+  @@index([publishedAt, deadAt, availableAt, createdAt])
+  @@index([aggregateId, createdAt])
 }

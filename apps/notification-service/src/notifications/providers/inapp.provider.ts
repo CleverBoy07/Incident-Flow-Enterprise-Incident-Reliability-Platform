@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { ProviderNotification, ProviderResult } from './provider.types';
 
 @Injectable()
 export class InAppProvider {
-  async send(subject: string, message: string, recipientUserId: string): Promise<{ providerMessageId: string }> {
-    await new Promise((r) => setTimeout(r, 10));
-    return { providerMessageId: `inapp-${recipientUserId}-${Date.now()}` };
+  async send(_notification: ProviderNotification): Promise<ProviderResult> {
+    // The Notification row is created before the queue event is published, so
+    // durable in-app persistence is the delivery mechanism for this channel.
+    return { status: 'SUCCESS', provider: 'notification-store' };
   }
 }

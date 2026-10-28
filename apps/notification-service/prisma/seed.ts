@@ -1,4 +1,4 @@
-import { PrismaClient, NotificationChannel, NotificationStatus } from '@prisma/client';
+import { PrismaClient, NotificationChannel, NotificationStatus } from '../generated/prisma';
 
 const prisma = new PrismaClient();
 
