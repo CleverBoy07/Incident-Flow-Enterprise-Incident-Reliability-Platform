@@ -1,0 +1,167 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum InvestigationStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  INSUFFICIENT_EVIDENCE
+  FAILED
+  CANCELLED
+}
+
+enum HypothesisStatus {
+  OPEN
+  SUPPORTED
+  REFUTED
+  INCONCLUSIVE
+}
+
+enum KnowledgeDocumentType {
+  RUNBOOK
+  POSTMORTEM
+  SERVICE_DOCUMENTATION
+  ARCHITECTURE
+  INCIDENT_HISTORY
+  TROUBLESHOOTING
+  OTHER
+}
+
+enum KnowledgeDocumentStatus {
+  INDEXED
+  PENDING_EMBEDDING
+  DELETED
+}
+
+model Investigation {
+  id              String             @id @default(cuid())
+  organizationId  String
+  incidentId      String
+  status          InvestigationStatus @default(QUEUED)
+  provider        String?
+  model           String?
+  rootCause       String?
+  confidence      Float?
+  summary         String?
+  errorMessage    String?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  hypotheses      Hypothesis[]
+  evidence        Evidence[]
+  toolCalls       ToolCall[]
+  recommendations Recommendation[]
+
+  @@unique([organizationId, incidentId])
+  @@index([organizationId, status, createdAt])
+}
+
+model Hypothesis {
+  id             String        @id @default(cuid())
+  investigationId String
+  statement      String
+  description    String?
+  status         HypothesisStatus @default(OPEN)
+  confidence     Float?
+  rank           Int
+  supportingEvidence Json?
+  contradictingEvidence Json?
+  investigation  Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@index([investigationId, rank])
+}
+
+model Evidence {
+  id             String        @id @default(cuid())
+  investigationId String
+  sourceType     String
+  sourceId       String?
+  summary        String
+  metadata       Json?
+  investigation  Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@index([investigationId])
+}
+
+model ToolCall {
+  id             String        @id @default(cuid())
+  investigationId String
+  toolName       String
+  status         String
+  input          Json?
+  output         Json?
+  errorMessage   String?
+  correlationId  String?
+  durationMs     Int?
+  startedAt      DateTime      @default(now())
+  completedAt    DateTime?
+  investigation  Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@index([investigationId, startedAt])
+  @@index([correlationId])
+}
+
+model Recommendation {
+  id             String        @id @default(cuid())
+  investigationId String
+  action         String
+  rationale      String
+  riskLevel      String
+  requiresApproval Boolean     @default(true)
+  investigation  Investigation @relation(fields: [investigationId], references: [id], onDelete: Cascade)
+
+  @@index([investigationId])
+}
+
+model EventCheckpoint {
+  id            String   @id @default(cuid())
+  eventId       String   @unique
+  eventType     String
+  processedAt   DateTime @default(now())
+
+  @@index([eventType, processedAt])
+}
+
+model KnowledgeDocument {
+  id           String                  @id
+  organizationId String
+  fileId       String                  @unique
+  title        String
+  source       String
+  documentType KnowledgeDocumentType
+  service      String?
+  contentHash  String
+  version      Int                     @default(1)
+  status       KnowledgeDocumentStatus @default(PENDING_EMBEDDING)
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+  deletedAt    DateTime?
+  chunks       KnowledgeChunk[]
+
+  @@index([organizationId, status, updatedAt])
+  @@index([organizationId, documentType, service])
+}
+
+model KnowledgeChunk {
+  id           String   @id
+  documentId   String
+  organizationId String
+  ordinal      Int
+  contentHash  String
+  text         String
+  embedding    Json?
+  createdAt    DateTime @default(now())
+  document     KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, ordinal])
+  @@index([organizationId, documentId])
+}
