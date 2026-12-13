@@ -1,0 +1,13 @@
+{
+  // AWS Amplify (new experience) build settings for this static Vite frontend.
+  "name": "incident-flow-enterprise-incident-reliab",
+  "deploy": {
+    "install": "pnpm install --frozen-lockfile --prod=false",
+    "build": "pnpm --filter @incident/frontend build",
+    "output_directory": "apps/frontend/dist"
+  },
+  "env": {
+    "preview": {},
+    "production": {}
+  }
+}
