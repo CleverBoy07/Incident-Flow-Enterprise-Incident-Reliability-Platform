@@ -1,0 +1,16 @@
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - pnpm install --frozen-lockfile --prod=false
+    build:
+      commands:
+        - pnpm --filter @incident/frontend build
+  artifacts:
+    baseDirectory: apps/frontend/dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - apps/frontend/node_modules/.cache/**/*
